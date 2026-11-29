@@ -32,7 +32,8 @@ import {
   X,
   Store,
   Users,
-  ChevronDown
+  ChevronDown,
+  SlidersHorizontal
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 
@@ -46,7 +47,8 @@ import {
   LocalDB,
   CaixaTurno,
   NotificacaoManual,
-  PrintCalculadoraData
+  PrintCalculadoraData,
+  PresetLancamento
 } from "./types";
 
 import { doc, getDocFromServer, onSnapshot, setDoc } from "firebase/firestore";
@@ -59,6 +61,7 @@ import ModalListaPendentes from "./components/ModalListaPendentes";
 import ModalAbrirCaixa from "./components/ModalAbrirCaixa";
 import ModalFecharCaixa from "./components/ModalFecharCaixa";
 import ModalHistoricoFechamentos from "./components/ModalHistoricoFechamentos";
+import ModalCadastroPresets from "./components/ModalCadastroPresets";
 import PrintAreaElement from "./components/PrintAreaElement";
 import TapeCalculator from "./components/TapeCalculator";
 
@@ -106,6 +109,22 @@ function addDeletedVendaId(id: string | number) {
     const set = getDeletedVendaIds();
     set.add(String(id));
     localStorage.setItem("caixa_deleted_venda_ids", JSON.stringify(Array.from(set)));
+  } catch {}
+}
+
+function getDeletedPresetIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem("caixa_deleted_preset_ids");
+    if (raw) return new Set(JSON.parse(raw));
+  } catch {}
+  return new Set();
+}
+
+function addDeletedPresetId(id: string) {
+  try {
+    const set = getDeletedPresetIds();
+    set.add(String(id));
+    localStorage.setItem("caixa_deleted_preset_ids", JSON.stringify(Array.from(set)));
   } catch {}
 }
 
@@ -158,6 +177,20 @@ function mergeLocalDBs(local: LocalDB, remote: LocalDB): LocalDB {
   (local.historicoFechamentos || []).forEach((h) => { if (h && h.id && !fechamentosMap.has(h.id)) fechamentosMap.set(h.id, h); });
   const historicoFechamentos = Array.from(fechamentosMap.values()).sort((a, b) => a.id - b.id);
 
+  const deletedPresets = getDeletedPresetIds();
+  const presetsMap = new Map<string, PresetLancamento>();
+  (remote.presetsLancamentos || []).forEach((p) => {
+    if (p && p.id && !deletedPresets.has(String(p.id))) {
+      presetsMap.set(String(p.id), p);
+    }
+  });
+  (local.presetsLancamentos || []).forEach((p) => {
+    if (p && p.id && !deletedPresets.has(String(p.id)) && !presetsMap.has(String(p.id))) {
+      presetsMap.set(String(p.id), p);
+    }
+  });
+  const presetsLancamentos = Array.from(presetsMap.values());
+
   const dadosManuais = { ...(local.dadosManuais || {}), ...(remote.dadosManuais || {}) };
 
   const notifRemote = remote.ultimaNotificacaoManual;
@@ -173,6 +206,7 @@ function mergeLocalDBs(local: LocalDB, remote: LocalDB): LocalDB {
     lancamentos,
     vendas,
     historicoFechamentos,
+    presetsLancamentos,
     dadosManuais,
     ultimaNotificacaoManual
   };
@@ -294,6 +328,7 @@ export default function App() {
           historicoFechamentos: Array.isArray(parsed.historicoFechamentos) ? parsed.historicoFechamentos : [],
           lojas: filteredLojas.length > 0 ? filteredLojas : DEFAULT_LOJAS,
           operadores: filteredOps.length > 0 ? filteredOps : DEFAULT_OPERADORES,
+          presetsLancamentos: Array.isArray(parsed.presetsLancamentos) ? parsed.presetsLancamentos : [],
           ultimaNotificacaoManual: parsed.ultimaNotificacaoManual
         };
       } catch (err) {
@@ -305,6 +340,7 @@ export default function App() {
       lancamentos: [],
       dadosManuais: {},
       historicoFechamentos: [],
+      presetsLancamentos: [],
       lojas: DEFAULT_LOJAS,
       operadores: DEFAULT_OPERADORES
     };
@@ -349,6 +385,7 @@ export default function App() {
   const [isAbrirCaixaOpen, setIsAbrirCaixaOpen] = useState(false);
   const [isFecharCaixaOpen, setIsFecharCaixaOpen] = useState(false);
   const [isHistoricoFechamentosOpen, setIsHistoricoFechamentosOpen] = useState(false);
+  const [isCadastroPresetsOpen, setIsCadastroPresetsOpen] = useState(false);
   const [lancamentoTipo, setLancamentoTipo] = useState<LancamentoType | null>(null);
   const [lancamentoToEdit, setLancamentoToEdit] = useState<Lancamento | null>(null);
   const [vendaToEdit, setVendaToEdit] = useState<Venda | null>(null);
@@ -574,6 +611,7 @@ export default function App() {
       lancamentos: [],
       dadosManuais: {},
       historicoFechamentos: [],
+      presetsLancamentos: [],
       lojas: DEFAULT_LOJAS,
       operadores: DEFAULT_OPERADORES
     };
@@ -588,6 +626,7 @@ export default function App() {
           lancamentos: Array.isArray(parsed.lancamentos) ? parsed.lancamentos : [],
           dadosManuais: parsed.dadosManuais || {},
           historicoFechamentos: Array.isArray(parsed.historicoFechamentos) ? parsed.historicoFechamentos : [],
+          presetsLancamentos: Array.isArray(parsed.presetsLancamentos) ? parsed.presetsLancamentos : [],
           lojas: filteredLojas.length > 0 ? filteredLojas : DEFAULT_LOJAS,
           operadores: filteredOps.length > 0 ? filteredOps : DEFAULT_OPERADORES,
           ultimaNotificacaoManual: parsed.ultimaNotificacaoManual
@@ -965,6 +1004,14 @@ export default function App() {
             setIsLancamentoOpen(true);
           }
           break;
+        case "a":
+          e.preventDefault();
+          if (caixaTurno.aberto) {
+            setLancamentoTipo("ajuste");
+            setLancamentoToEdit(null);
+            setIsLancamentoOpen(true);
+          }
+          break;
         case "p":
           e.preventDefault();
           if (caixaTurno.aberto) {
@@ -1015,6 +1062,10 @@ export default function App() {
     .filter((l) => l && l.tipo === "saida" && fTurno(l))
     .reduce((sum, l) => sum + (l.valor || 0), 0);
 
+  const ajustesSum = (caixaTurno?.lancamentos || [])
+    .filter((l) => l && l.tipo === "ajuste" && fTurno(l))
+    .reduce((sum, l) => sum + (l.valor || 0), 0);
+
   const pendentesSum = (caixaTurno?.lancamentos || [])
     .filter((l) => l && l.tipo === "pendente" && fTurno(l))
     .reduce((sum, l) => sum + (l.valor || 0), 0);
@@ -1027,10 +1078,14 @@ export default function App() {
     .filter((v) => v && fTurno(v))
     .reduce((sum, v) => sum + (v.servico || 0), 0);
 
+  const totalTaxaEntregaVenda = (caixaTurno?.vendas || [])
+    .filter((v) => v && fTurno(v))
+    .reduce((sum, v) => sum + (v.taxaEntrega || 0), 0);
+
   const sFin = parseFloat(saldoFinalInput.replace(",", ".")) || 0;
 
-  // Ledger Volume Formula: (Entradas + Saidas + Pendentes + Gaveta Final) - Saldo Inicial
-  const volumeLiquido = (entradasSum + saidasSum + pendentesSum + sFin) - (caixaTurno?.saldoInicial ?? 0);
+  // Ledger Volume Formula: (Entradas + Saidas + Ajustes + Pendentes + Gaveta Final) - Saldo Inicial
+  const volumeLiquido = (entradasSum + saidasSum + ajustesSum + pendentesSum + sFin) - (caixaTurno?.saldoInicial ?? 0);
   const diferencaTerminal = volumeLiquido - totalItensVenda;
 
   // --- Handlers & Actions ---
@@ -1093,16 +1148,22 @@ export default function App() {
   };
 
   // Commit Sale Log
-  const handleSaveVenda = (servico: number, itens: number, editId: number | null) => {
+  const handleSaveVenda = (
+    servico: number,
+    itensTotal: number,
+    taxaEntrega: number,
+    itensBase: number,
+    editId: number | null
+  ) => {
     if (editId) {
       // --- UPDATE EXISTING SALE ---
       const updatedVendas = (localDB.vendas || []).map((v) =>
-        v.id === editId ? { ...v, servico, itens } : v
+        v.id === editId ? { ...v, servico, itens: itensTotal, taxaEntrega, itensBase } : v
       );
       saveLocalDBToStorage({ ...localDB, vendas: updatedVendas });
 
       const updatedSessionVendas = (caixaTurno.vendas || []).map((v) =>
-        v.id === editId ? { ...v, servico, itens } : v
+        v.id === editId ? { ...v, servico, itens: itensTotal, taxaEntrega, itensBase } : v
       );
       saveSessionToStorage({ ...caixaTurno, vendas: updatedSessionVendas });
     } else {
@@ -1110,7 +1171,9 @@ export default function App() {
       const newVenda: Venda = {
         id: Date.now(),
         servico,
-        itens,
+        taxaEntrega,
+        itensBase,
+        itens: itensTotal,
         turno,
         data,
         loja
@@ -1142,19 +1205,25 @@ export default function App() {
     descricao: string,
     valor: number,
     tipo: LancamentoType,
-    observacao?: string
+    observacao?: string,
+    valorOriginal?: number,
+    descontoPercentual?: number
   ) => {
     if (id) {
       // --- UPDATE EXISTING ENTRY ---
       // Update in LocalDB
       const updatedLancamentos = (localDB.lancamentos || []).map((l) =>
-        String(l.id) === String(id) ? { ...l, descricao, valor, tipo, observacao } : l
+        String(l.id) === String(id)
+          ? { ...l, descricao, valor, tipo, observacao, valorOriginal, descontoPercentual }
+          : l
       );
       saveLocalDBToStorage({ ...localDB, lancamentos: updatedLancamentos });
 
       // Update in active session
       const updatedSessionLancamentos = (caixaTurno.lancamentos || []).map((l) =>
-        String(l.id) === String(id) ? { ...l, descricao, valor, tipo, observacao } : l
+        String(l.id) === String(id)
+          ? { ...l, descricao, valor, tipo, observacao, valorOriginal, descontoPercentual }
+          : l
       );
       saveSessionToStorage({ ...caixaTurno, lancamentos: updatedSessionLancamentos });
     } else {
@@ -1162,6 +1231,8 @@ export default function App() {
       const newLancamento: Lancamento = {
         id: Date.now(),
         valor,
+        valorOriginal,
+        descontoPercentual,
         descricao,
         tipo,
         turno,
@@ -1621,6 +1692,22 @@ export default function App() {
     }
   };
 
+  // Preset Consumos / Ajustes / Saídas CRUD
+  const handleSavePreset = (preset: PresetLancamento, isEdit: boolean) => {
+    const current = localDB.presetsLancamentos || [];
+    const updated = isEdit
+      ? current.map((p) => (p.id === preset.id ? preset : p))
+      : [...current, preset];
+    saveLocalDBToStorage({ ...localDB, presetsLancamentos: updated });
+  };
+
+  const handleDeletePreset = (id: string) => {
+    addDeletedPresetId(id);
+    const current = localDB.presetsLancamentos || [];
+    const updated = current.filter((p) => p.id !== id);
+    saveLocalDBToStorage({ ...localDB, presetsLancamentos: updated });
+  };
+
   return (
     <>
       <div className="bg-background text-on-background font-body-md min-h-screen pb-16 no-print flex flex-col">
@@ -1747,8 +1834,8 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* 3 Organized Category Buttons */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {/* 4 Organized Category Buttons */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   {/* Botão 1: Cadastrar Lojas */}
                   <button
                     type="button"
@@ -1837,6 +1924,28 @@ export default function App() {
                         activeSettingsTab === "impressora" ? "rotate-180 text-amber-400" : ""
                       }`}
                     />
+                  </button>
+
+                  {/* Botão 4: Cadastrar Consumos ou Ajustes */}
+                  <button
+                    type="button"
+                    onClick={() => setIsCadastroPresetsOpen(true)}
+                    className="flex items-center justify-between p-3.5 rounded-xl border text-left transition-all cursor-pointer bg-slate-900/70 hover:bg-slate-900 border-slate-800 hover:border-indigo-400 text-white/80 hover:text-white"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="p-2.5 rounded-xl bg-slate-800 text-indigo-400">
+                        <SlidersHorizontal className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <span className="font-sans text-xs font-black uppercase tracking-wide block">
+                          Consumos / Ajustes
+                        </span>
+                        <span className="font-mono text-[10px] text-white/50 block">
+                          {(localDB.presetsLancamentos || []).length} opção(ões) salva(s)
+                        </span>
+                      </div>
+                    </div>
+                    <PlusCircle className="w-4 h-4 text-indigo-400 shrink-0" />
                   </button>
                 </div>
 
@@ -2386,6 +2495,11 @@ export default function App() {
               <div className="font-mono text-2xl font-black text-status-sales tracking-tight mt-1">
                 R$ {totalItensVenda.toFixed(2)}
               </div>
+              {totalTaxaEntregaVenda > 0 && (
+                <div className="font-mono text-[10px] text-sky-600 font-bold mt-1">
+                  Inclui Tx. Entrega: R$ {totalTaxaEntregaVenda.toFixed(2)}
+                </div>
+              )}
             </div>
 
             {/* SERVIÇO */}
@@ -2478,7 +2592,7 @@ export default function App() {
             )}
 
             {/* Quick entry grid launch */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <button
                 onClick={() => {
                   setLancamentoTipo("entrada");
@@ -2498,7 +2612,18 @@ export default function App() {
                 }}
                 className="bg-error text-white py-3.5 rounded-xl font-bold uppercase font-sans text-xs tracking-wide flex flex-col items-center justify-center gap-1 shadow-sm hover:brightness-115 active:scale-95 transition-soft cursor-pointer"
               >
-                <MinusCircle className="w-5 h-5 mb-0.5" /> - AJUSTE DINHEIRO / SAÍDAS [S]
+                <MinusCircle className="w-5 h-5 mb-0.5" /> DINHEIRO E SAÍDAS [S]
+              </button>
+
+              <button
+                onClick={() => {
+                  setLancamentoTipo("ajuste");
+                  setLancamentoToEdit(null);
+                  setIsLancamentoOpen(true);
+                }}
+                className="bg-indigo-600 text-white py-3.5 rounded-xl font-bold uppercase font-sans text-xs tracking-wide flex flex-col items-center justify-center gap-1 shadow-sm hover:brightness-115 active:scale-95 transition-soft cursor-pointer"
+              >
+                <SlidersHorizontal className="w-5 h-5 mb-0.5" /> AJUSTES [A]
               </button>
 
               <button
@@ -2514,7 +2639,7 @@ export default function App() {
             </div>
 
             {/* Detailed Ledger Lists */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
               
               {/* ENTRADAS */}
               <div className="bg-white p-5 rounded-2xl border border-outline-variant shadow-sm space-y-4">
@@ -2537,13 +2662,18 @@ export default function App() {
                           key={l.id}
                           className="p-3 bg-surface-container-low rounded-xl border border-outline-variant/60 flex justify-between items-center shadow-sm hover:border-secondary/40 transition-soft"
                         >
-                          <div>
+                          <div className="min-w-0 pr-2">
                             <span className="font-mono text-[8px] uppercase tracking-wider text-outline font-bold leading-tight block">
                               {l.descricao}
                             </span>
                             <span className="font-mono font-bold text-on-surface text-xs md:text-sm">
                               R$ {l.valor.toFixed(2)}
                             </span>
+                            {l.descontoPercentual && l.valorOriginal !== undefined && (
+                              <span className="text-[10px] font-mono text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded inline-block mt-1">
+                                Normal: R$ {l.valorOriginal.toFixed(2)} (-{l.descontoPercentual}%)
+                              </span>
+                            )}
                             {l.observacao && (
                               <span className="text-[10px] text-slate-500 italic block mt-1 font-sans">
                                 Obs: {l.observacao}
@@ -2579,11 +2709,11 @@ export default function App() {
                 </div>
               </div>
 
-              {/* SAÍDAS */}
+              {/* DINHEIRO E SAÍDAS */}
               <div className="bg-white p-5 rounded-2xl border border-outline-variant shadow-sm space-y-4">
                 <div className="flex justify-between items-end border-b-2 border-error pb-2.5">
                   <h3 className="font-sans font-black text-rose-600 uppercase italic text-sm md:text-base flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-error"></span> SAÍDAS
+                    <span className="w-2 h-2 rounded-full bg-error"></span> DINHEIRO E SAÍDAS
                   </h3>
                   <span className="font-mono text-sm text-error font-bold">
                     R$ {saidasSum.toFixed(2)}
@@ -2591,7 +2721,7 @@ export default function App() {
                 </div>
                 <div className="max-h-72 overflow-y-auto pr-1 space-y-2">
                   {caixaTurno.lancamentos?.filter(l => l.tipo === 'saida' && fTurno(l)).length === 0 ? (
-                    <p className="text-[11px] text-outline italic text-center py-6">Nenhum lançamento de saída.</p>
+                    <p className="text-[11px] text-outline italic text-center py-6">Nenhum lançamento de dinheiro/saída.</p>
                   ) : (
                     caixaTurno.lancamentos
                       ?.filter((l) => l.tipo === "saida" && fTurno(l))
@@ -2600,13 +2730,86 @@ export default function App() {
                           key={l.id}
                           className="p-3 bg-surface-container-low rounded-xl border border-outline-variant/60 flex justify-between items-center shadow-sm hover:border-error/40 transition-soft"
                         >
-                          <div>
+                          <div className="min-w-0 pr-2">
                             <span className="font-mono text-[8px] uppercase tracking-wider text-outline font-bold leading-tight block">
                               {l.descricao}
                             </span>
                             <span className="font-mono font-bold text-on-surface text-xs md:text-sm">
                               R$ {l.valor.toFixed(2)}
                             </span>
+                            {l.descontoPercentual && l.valorOriginal !== undefined && (
+                              <span className="text-[10px] font-mono text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded inline-block mt-1">
+                                Normal: R$ {l.valorOriginal.toFixed(2)} (-{l.descontoPercentual}%)
+                              </span>
+                            )}
+                            {l.observacao && (
+                              <span className="text-[10px] text-slate-500 italic block mt-1 font-sans">
+                                Obs: {l.observacao}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex gap-1 shrink-0">
+                            <button
+                              onClick={() => handlePrintItemComprovante(l)}
+                              className="p-1.5 hover:bg-secondary/15 rounded-lg text-secondary transition-soft cursor-pointer"
+                              title="Imprimir Cupom"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleEditLancamento(l)}
+                              className="p-1.5 hover:bg-slate-300 rounded-lg text-on-surface-variant transition-soft cursor-pointer"
+                              title="Editar"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleExcluirLancamento(l.id)}
+                              className="p-1.5 hover:bg-error-container hover:text-error rounded-lg text-outline transition-soft cursor-pointer"
+                              title="Remover"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                  )}
+                </div>
+              </div>
+
+              {/* AJUSTES */}
+              <div className="bg-white p-5 rounded-2xl border border-outline-variant shadow-sm space-y-4">
+                <div className="flex justify-between items-end border-b-2 border-indigo-600 pb-2.5">
+                  <h3 className="font-sans font-black text-indigo-600 uppercase italic text-sm md:text-base flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-indigo-600"></span> AJUSTES
+                  </h3>
+                  <span className="font-mono text-sm text-indigo-600 font-bold">
+                    R$ {ajustesSum.toFixed(2)}
+                  </span>
+                </div>
+                <div className="max-h-72 overflow-y-auto pr-1 space-y-2">
+                  {caixaTurno.lancamentos?.filter(l => l.tipo === 'ajuste' && fTurno(l)).length === 0 ? (
+                    <p className="text-[11px] text-outline italic text-center py-6">Nenhum ajuste registrado.</p>
+                  ) : (
+                    caixaTurno.lancamentos
+                      ?.filter((l) => l.tipo === "ajuste" && fTurno(l))
+                      .map((l) => (
+                        <div
+                          key={l.id}
+                          className="p-3 bg-surface-container-low rounded-xl border border-outline-variant/60 flex justify-between items-center shadow-sm hover:border-indigo-400 transition-soft"
+                        >
+                          <div className="min-w-0 pr-2">
+                            <span className="font-mono text-[8px] uppercase tracking-wider text-outline font-bold leading-tight block">
+                              {l.descricao}
+                            </span>
+                            <span className="font-mono font-bold text-on-surface text-xs md:text-sm">
+                              R$ {l.valor.toFixed(2)}
+                            </span>
+                            {l.descontoPercentual && l.valorOriginal !== undefined && (
+                              <span className="text-[10px] font-mono text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded inline-block mt-1">
+                                Normal: R$ {l.valorOriginal.toFixed(2)} (-{l.descontoPercentual}%)
+                              </span>
+                            )}
                             {l.observacao && (
                               <span className="text-[10px] text-slate-500 italic block mt-1 font-sans">
                                 Obs: {l.observacao}
@@ -2814,6 +3017,7 @@ export default function App() {
           tipo={lancamentoTipo}
           itemToEdit={lancamentoToEdit}
           onSave={handleSaveLancamento}
+          presetsLancamentos={localDB.presetsLancamentos || []}
           existentesClientes={Array.from(
             new Set<string>(
               (localDB.lancamentos || [])
@@ -2821,11 +3025,13 @@ export default function App() {
                 .map((l) => l.descricao.trim())
             )
           ).sort() as string[]}
-          onPrint={(descricao, valor, tipo, observacao) => {
+          onPrint={(descricao, valor, tipo, observacao, valorOriginal, descontoPercentual) => {
             const tempItem: Lancamento = {
               id: Date.now(),
               descricao,
               valor,
+              valorOriginal,
+              descontoPercentual,
               tipo,
               turno,
               data,
@@ -2835,6 +3041,14 @@ export default function App() {
             };
             triggerMockPrint("item", tempItem, null, null);
           }}
+        />
+
+        <ModalCadastroPresets
+          isOpen={isCadastroPresetsOpen}
+          onClose={() => setIsCadastroPresetsOpen(false)}
+          presets={localDB.presetsLancamentos || []}
+          onSavePreset={handleSavePreset}
+          onDeletePreset={handleDeletePreset}
         />
 
         <ModalConsolidado
@@ -2885,6 +3099,7 @@ export default function App() {
             volumeLiquido,
             vendasItens: totalItensVenda,
             servicos: totalServicoVenda,
+            taxasEntrega: totalTaxaEntregaVenda,
             diferenca: diferencaTerminal,
           }}
         />

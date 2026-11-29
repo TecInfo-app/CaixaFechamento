@@ -4,8 +4,8 @@
  */
 
 import { useState, useEffect, KeyboardEvent, FormEvent, MouseEvent } from "react";
-import { X, Plus, Calculator, Trash2, Printer } from "lucide-react";
-import { Lancamento, LancamentoType } from "../types";
+import { X, Plus, Calculator, Trash2, Printer, Percent } from "lucide-react";
+import { Lancamento, LancamentoType, PresetLancamento } from "../types";
 
 interface Adicao {
   id: string;
@@ -17,42 +17,106 @@ interface ModalLancamentoProps {
   onClose: () => void;
   tipo: LancamentoType | null;
   itemToEdit: Lancamento | null;
-  onSave: (id: number | null, descricao: string, valor: number, tipo: LancamentoType, observacao?: string) => void;
-  onPrint?: (descricao: string, valor: number, tipo: LancamentoType, observacao?: string) => void;
+  onSave: (
+    id: number | null,
+    descricao: string,
+    valor: number,
+    tipo: LancamentoType,
+    observacao?: string,
+    valorOriginal?: number,
+    descontoPercentual?: number
+  ) => void;
+  onPrint?: (
+    descricao: string,
+    valor: number,
+    tipo: LancamentoType,
+    observacao?: string,
+    valorOriginal?: number,
+    descontoPercentual?: number
+  ) => void;
   existentesClientes?: string[];
+  presetsLancamentos?: PresetLancamento[];
 }
 
-export default function ModalLancamento({ isOpen, onClose, tipo, itemToEdit, onSave, onPrint, existentesClientes = [] }: ModalLancamentoProps) {
+export default function ModalLancamento({
+  isOpen,
+  onClose,
+  tipo,
+  itemToEdit,
+  onSave,
+  onPrint,
+  existentesClientes = [],
+  presetsLancamentos = []
+}: ModalLancamentoProps) {
   const [descricao, setDescricao] = useState("");
   const [observacao, setObservacao] = useState("");
   const [inputValue, setInputValue] = useState("");
   const [adicoes, setAdicoes] = useState<Adicao[]>([]);
   const [origemCliente, setOrigemCliente] = useState<"salvo" | "novo">("salvo");
+  const [origemModo, setOrigemModo] = useState<"preset" | "manual">("manual");
+  const [selectedPresetId, setSelectedPresetId] = useState<string>("");
+  const [descontoPercentual, setDescontoPercentual] = useState<number>(0);
+
+  const presetsDisponiveis =
+    tipo && tipo !== "pendente"
+      ? presetsLancamentos.filter((p) => Array.isArray(p.destinos) && p.destinos.includes(tipo))
+      : [];
 
   // Initialize form states when editing or creating
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && tipo) {
+      const matchingPresets =
+        tipo !== "pendente"
+          ? presetsLancamentos.filter((p) => Array.isArray(p.destinos) && p.destinos.includes(tipo))
+          : [];
+
       if (itemToEdit) {
         setDescricao(itemToEdit.descricao);
         setObservacao(itemToEdit.observacao || "");
         setInputValue("");
-        setAdicoes([{ id: "initial", valor: itemToEdit.valor }]);
+        const initialVal = itemToEdit.valorOriginal ?? itemToEdit.valor;
+        setAdicoes([{ id: "initial", valor: initialVal }]);
         setOrigemCliente(existentesClientes.includes(itemToEdit.descricao) ? "salvo" : "novo");
+
+        const matched = matchingPresets.find(
+          (p) => p.nome.toUpperCase() === itemToEdit.descricao.trim().toUpperCase()
+        );
+        if (matched && (itemToEdit.descontoPercentual ?? 0) === matched.descontoPercentual) {
+          setOrigemModo("preset");
+          setSelectedPresetId(matched.id);
+          setDescontoPercentual(matched.descontoPercentual);
+        } else {
+          setOrigemModo("manual");
+          setSelectedPresetId("");
+          setDescontoPercentual(itemToEdit.descontoPercentual ?? 0);
+        }
       } else {
         setDescricao("");
         setObservacao("");
         setInputValue("");
         setAdicoes([]);
         setOrigemCliente(existentesClientes.length > 0 ? "salvo" : "novo");
+        setSelectedPresetId("");
+        setDescontoPercentual(0);
+        setOrigemModo(tipo !== "pendente" && matchingPresets.length > 0 ? "preset" : "manual");
       }
     }
-  }, [isOpen, itemToEdit, existentesClientes]);
+  }, [isOpen, itemToEdit, tipo, existentesClientes, presetsLancamentos]);
+
+  const permitNegative = tipo === "saida" || tipo === "ajuste";
 
   const somaTemporaria = adicoes.reduce((acc, current) => acc + current.valor, 0);
   const contagemTemporaria = adicoes.length;
+  const extraInputVal = parseFloat(inputValue.replace(",", ".")) || 0;
+  const validExtraInput = permitNegative ? extraInputVal !== 0 : extraInputVal > 0;
+  const valorNormalTotal = Math.round((somaTemporaria + (validExtraInput ? extraInputVal : 0)) * 100) / 100;
+  const valorDesconto =
+    descontoPercentual > 0
+      ? Math.round(valorNormalTotal * (descontoPercentual / 100) * 100) / 100
+      : 0;
+  const valorFinalCalculado = Math.round((valorNormalTotal - valorDesconto) * 100) / 100;
 
   const handleAddSoma = (val: number) => {
-    const permitNegative = tipo === "saida";
     if (permitNegative ? val !== 0 : val > 0) {
       setAdicoes((prev) => [...prev, { id: `${Date.now()}-${Math.random()}`, valor: val }]);
     }
@@ -62,7 +126,6 @@ export default function ModalLancamento({ isOpen, onClose, tipo, itemToEdit, onS
     if (e.key === "Enter") {
       e.preventDefault();
       const val = parseFloat(inputValue.replace(",", ".")) || 0;
-      const permitNegative = tipo === "saida";
       if (permitNegative ? val !== 0 : val > 0) {
         handleAddSoma(val);
         setInputValue("");
@@ -72,7 +135,6 @@ export default function ModalLancamento({ isOpen, onClose, tipo, itemToEdit, onS
 
   const handleAddSomaManual = () => {
     const val = parseFloat(inputValue.replace(",", ".")) || 0;
-    const permitNegative = tipo === "saida";
     if (permitNegative ? val !== 0 : val > 0) {
       handleAddSoma(val);
       setInputValue("");
@@ -83,73 +145,114 @@ export default function ModalLancamento({ isOpen, onClose, tipo, itemToEdit, onS
     setAdicoes((prev) => prev.filter((item) => item.id !== id));
   };
 
-  const getFinalValor = (): number => {
-    let finalValor = somaTemporaria;
-    const extraVal = parseFloat(inputValue.replace(",", ".")) || 0;
-    const permitNegative = tipo === "saida";
-    if (permitNegative ? extraVal !== 0 : extraVal > 0) {
-      finalValor += extraVal;
-    }
-    return finalValor;
+  const resolveDefaultDesc = () => {
+    if (tipo === "entrada") return "Consumo";
+    if (tipo === "saida") return "Dinheiro / Saída";
+    if (tipo === "ajuste") return "Ajuste";
+    return "Pendente";
   };
 
   const handleSave = (e: FormEvent) => {
     e.preventDefault();
-    
-    const finalValor = getFinalValor();
-    const permitNegative = tipo === "saida";
+    if (!tipo) return;
 
-    if (permitNegative ? finalValor === 0 : finalValor <= 0) {
-      alert(permitNegative ? "Por favor, informe ou some valores diferentes de zero." : "Por favor, informe ou some valores maiores que zero.");
+    if (permitNegative ? valorNormalTotal === 0 : valorNormalTotal <= 0) {
+      alert(
+        permitNegative
+          ? "Por favor, informe ou some valores diferentes de zero."
+          : "Por favor, informe ou some valores maiores que zero."
+      );
       return;
     }
 
-    const finalDesc = descricao.trim() || (tipo === 'entrada' ? 'Consumo' : tipo === 'saida' ? 'Retirada' : 'Pendente');
-    onSave(itemToEdit ? itemToEdit.id : null, finalDesc, finalValor, tipo, observacao.trim() || undefined);
+    if (tipo !== "pendente" && origemModo === "preset" && !descricao.trim()) {
+      alert("Selecione uma opção pré-cadastrada ou mude para Descrever Manualmente.");
+      return;
+    }
+
+    const finalDesc = descricao.trim() || resolveDefaultDesc();
+    onSave(
+      itemToEdit ? itemToEdit.id : null,
+      finalDesc,
+      valorFinalCalculado,
+      tipo,
+      observacao.trim() || undefined,
+      descontoPercentual > 0 ? valorNormalTotal : undefined,
+      descontoPercentual > 0 ? descontoPercentual : undefined
+    );
     onClose();
   };
 
   const handleSaveAndPrint = (e?: MouseEvent) => {
     if (e) e.preventDefault();
-    const finalValor = getFinalValor();
-    const permitNegative = tipo === "saida";
+    if (!tipo) return;
 
-    if (permitNegative ? finalValor === 0 : finalValor <= 0) {
-      alert(permitNegative ? "Por favor, informe ou some valores diferentes de zero." : "Por favor, informe ou some valores maiores que zero.");
+    if (permitNegative ? valorNormalTotal === 0 : valorNormalTotal <= 0) {
+      alert(
+        permitNegative
+          ? "Por favor, informe ou some valores diferentes de zero."
+          : "Por favor, informe ou some valores maiores que zero."
+      );
       return;
     }
 
-    const finalDesc = descricao.trim() || (tipo === 'entrada' ? 'Consumo' : tipo === 'saida' ? 'Retirada' : 'Pendente');
-    
-    // 1. Salva o lançamento no caixa/banco de dados primeiro
-    onSave(itemToEdit ? itemToEdit.id : null, finalDesc, finalValor, tipo, observacao.trim() || undefined);
+    if (tipo !== "pendente" && origemModo === "preset" && !descricao.trim()) {
+      alert("Selecione uma opção pré-cadastrada ou mude para Descrever Manualmente.");
+      return;
+    }
 
-    // 2. Envia para a impressora
+    const finalDesc = descricao.trim() || resolveDefaultDesc();
+
+    onSave(
+      itemToEdit ? itemToEdit.id : null,
+      finalDesc,
+      valorFinalCalculado,
+      tipo,
+      observacao.trim() || undefined,
+      descontoPercentual > 0 ? valorNormalTotal : undefined,
+      descontoPercentual > 0 ? descontoPercentual : undefined
+    );
+
     if (onPrint) {
-      onPrint(finalDesc, finalValor, tipo, observacao.trim() || undefined);
+      onPrint(
+        finalDesc,
+        valorFinalCalculado,
+        tipo,
+        observacao.trim() || undefined,
+        descontoPercentual > 0 ? valorNormalTotal : undefined,
+        descontoPercentual > 0 ? descontoPercentual : undefined
+      );
     } else {
       alert("Impressão não configurada ou disponível neste contexto.");
     }
 
-    // 3. Fecha o modal
     onClose();
   };
 
   const handlePrintOnly = (e?: MouseEvent) => {
     if (e) e.preventDefault();
-    const finalValor = getFinalValor();
-    const permitNegative = tipo === "saida";
+    if (!tipo) return;
 
-    if (permitNegative ? finalValor === 0 : finalValor <= 0) {
-      alert(permitNegative ? "Por favor, informe ou some valores diferentes de zero." : "Por favor, informe ou some valores maiores que zero.");
+    if (permitNegative ? valorNormalTotal === 0 : valorNormalTotal <= 0) {
+      alert(
+        permitNegative
+          ? "Por favor, informe ou some valores diferentes de zero."
+          : "Por favor, informe ou some valores maiores que zero."
+      );
       return;
     }
 
-    const finalDesc = descricao.trim() || (tipo === 'entrada' ? 'Consumo' : tipo === 'saida' ? 'Retirada' : 'Pendente');
-    
-    // Apenas envia o cupom para a impressora sem fechar nem limpar o formulário
+    const finalDesc = descricao.trim() || resolveDefaultDesc();
+
     if (onPrint) {
-      onPrint(finalDesc, finalValor, tipo, observacao.trim() || undefined);
+      onPrint(
+        finalDesc,
+        valorFinalCalculado,
+        tipo,
+        observacao.trim() || undefined,
+        descontoPercentual > 0 ? valorNormalTotal : undefined,
+        descontoPercentual > 0 ? descontoPercentual : undefined
+      );
     } else {
       alert("Impressão não configurada ou disponível neste contexto.");
     }
@@ -159,8 +262,6 @@ export default function ModalLancamento({ isOpen, onClose, tipo, itemToEdit, onS
   useEffect(() => {
     const handleKeyDownShortcut = (e: globalThis.KeyboardEvent) => {
       const key = e.key.toLowerCase();
-      
-      // Checking for Alt + I or F4 -> Salvar e Imprimir
       if ((e.altKey && key === "i") || e.key === "F4") {
         e.preventDefault();
         handleSaveAndPrint();
@@ -173,7 +274,7 @@ export default function ModalLancamento({ isOpen, onClose, tipo, itemToEdit, onS
     return () => {
       window.removeEventListener("keydown", handleKeyDownShortcut);
     };
-  }, [isOpen, tipo, descricao, observacao, inputValue, adicoes, onPrint]);
+  }, [isOpen, tipo, descricao, observacao, inputValue, adicoes, descontoPercentual, origemModo, onPrint]);
 
   const getThemeProps = () => {
     switch (tipo) {
@@ -196,10 +297,22 @@ export default function ModalLancamento({ isOpen, onClose, tipo, itemToEdit, onS
           btnColor: "bg-rose-600 hover:bg-rose-700 shadow-rose-600/10",
           borderColor: "hover:border-rose-500",
           focusRing: "focus:border-rose-500 focus:ring-rose-500",
-          title: "Nova Retirada / Saída",
-          subtitle: "Registrar sangrias ou saídas de valores",
+          title: "Dinheiro e Saídas",
+          subtitle: "Registrar sangrias ou saídas em dinheiro",
           badge: "📉 Saída",
-          descLabel: "DESCRIÇÃO DA RETIRADA"
+          descLabel: "DESCRIÇÃO DE DINHEIRO / SAÍDA"
+        };
+      case "ajuste":
+        return {
+          bannerColor: "bg-indigo-500/10 text-indigo-400 border-indigo-500/20",
+          textColor: "text-indigo-600",
+          btnColor: "bg-indigo-600 hover:bg-indigo-700 shadow-indigo-600/10",
+          borderColor: "hover:border-indigo-500",
+          focusRing: "focus:border-indigo-500 focus:ring-indigo-500",
+          title: "Novo Ajuste de Caixa",
+          subtitle: "Registrar ajustes operacionais separados",
+          badge: "⚖️ Ajuste",
+          descLabel: "DESCRIÇÃO DO AJUSTE"
         };
       case "pendente":
         return {
@@ -238,7 +351,7 @@ export default function ModalLancamento({ isOpen, onClose, tipo, itemToEdit, onS
       <div className="absolute inset-0 bg-slate-950/75 backdrop-blur-sm" onClick={onClose}></div>
       
       {/* Container Card */}
-      <div className="relative bg-white w-full max-w-md rounded-3xl shadow-3xl overflow-hidden border border-slate-200 z-10 flex flex-col animate-scale-up">
+      <div className="relative bg-white w-full max-w-md rounded-3xl shadow-3xl overflow-hidden border border-slate-200 z-10 flex flex-col max-h-[94vh] animate-scale-up">
         
         {/* Top Header */}
         <div className="bg-slate-900 border-b border-slate-800 text-white px-6 py-4 flex items-center justify-between shrink-0">
@@ -265,45 +378,81 @@ export default function ModalLancamento({ isOpen, onClose, tipo, itemToEdit, onS
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSave} className="p-5 space-y-4">
+        <form onSubmit={handleSave} className="p-5 space-y-4 overflow-y-auto flex-1">
           
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <label className="font-mono text-[10px] font-black text-slate-500 uppercase tracking-wider block">
               {theme.descLabel}
             </label>
             
             {tipo === "pendente" && existentesClientes && existentesClientes.length > 0 && (
-              <div className="space-y-2">
-                <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOrigemCliente("salvo");
-                      setDescricao("");
-                    }}
-                    className={`py-2 px-3 text-center text-[10px] font-black rounded-lg uppercase transition-all font-sans ${
-                      origemCliente === "salvo"
-                        ? "bg-white text-slate-800 shadow-sm"
-                        : "text-slate-500 hover:text-slate-700"
-                    }`}
-                  >
-                    👤 Cliente Salvo
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOrigemCliente("novo");
-                      setDescricao("");
-                    }}
-                    className={`py-2 px-3 text-center text-[10px] font-black rounded-lg uppercase transition-all font-sans ${
-                      origemCliente === "novo"
-                        ? "bg-white text-slate-800 shadow-sm"
-                        : "text-slate-500 hover:text-slate-700"
-                    }`}
-                  >
-                    ➕ Novo Cliente
-                  </button>
-                </div>
+              <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrigemCliente("salvo");
+                    setDescricao("");
+                  }}
+                  className={`py-2 px-3 text-center text-[10px] font-black rounded-lg uppercase transition-all font-sans cursor-pointer ${
+                    origemCliente === "salvo"
+                      ? "bg-white text-slate-800 shadow-sm"
+                      : "text-slate-500 hover:text-slate-700"
+                  }`}
+                >
+                  👤 Cliente Salvo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrigemCliente("novo");
+                    setDescricao("");
+                  }}
+                  className={`py-2 px-3 text-center text-[10px] font-black rounded-lg uppercase transition-all font-sans cursor-pointer ${
+                    origemCliente === "novo"
+                      ? "bg-white text-slate-800 shadow-sm"
+                      : "text-slate-500 hover:text-slate-700"
+                  }`}
+                >
+                  ➕ Novo Cliente
+                </button>
+              </div>
+            )}
+
+            {/* Toggle between Pre-registered Preset vs Manual Description for entrada / saida / ajuste */}
+            {tipo !== "pendente" && (
+              <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrigemModo("preset");
+                    setSelectedPresetId("");
+                    setDescontoPercentual(0);
+                    setDescricao("");
+                  }}
+                  className={`py-2 px-2 text-center text-[10px] font-black rounded-lg uppercase transition-all font-sans cursor-pointer ${
+                    origemModo === "preset"
+                      ? "bg-white text-slate-800 shadow-sm"
+                      : "text-slate-500 hover:text-slate-700"
+                  }`}
+                >
+                  📋 Pré-Cadastrado ({presetsDisponiveis.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrigemModo("manual");
+                    setSelectedPresetId("");
+                    setDescontoPercentual(0);
+                    if (!itemToEdit) setDescricao("");
+                  }}
+                  className={`py-2 px-2 text-center text-[10px] font-black rounded-lg uppercase transition-all font-sans cursor-pointer ${
+                    origemModo === "manual"
+                      ? "bg-white text-slate-800 shadow-sm"
+                      : "text-slate-500 hover:text-slate-700"
+                  }`}
+                >
+                  ✏️ Descrever Manual
+                </button>
               </div>
             )}
 
@@ -323,11 +472,59 @@ export default function ModalLancamento({ isOpen, onClose, tipo, itemToEdit, onS
                   ))}
                 </select>
               </div>
+            ) : tipo !== "pendente" && origemModo === "preset" ? (
+              <div className="space-y-1.5 animate-fade-in">
+                {presetsDisponiveis.length === 0 ? (
+                  <div className="bg-slate-50 border border-dashed border-slate-300 rounded-xl p-3 text-[11px] text-slate-500 text-center">
+                    Nenhuma opção pré-cadastrada para esta categoria. Cadastre no menu <strong>Configurações</strong> ou clique em <strong>Descrever Manual</strong>.
+                  </div>
+                ) : (
+                  <select
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-800 font-bold outline-none focus:bg-white focus:border-slate-500 cursor-pointer"
+                    value={selectedPresetId}
+                    onChange={(e) => {
+                      const pId = e.target.value;
+                      setSelectedPresetId(pId);
+                      const found = presetsDisponiveis.find((p) => p.id === pId);
+                      if (found) {
+                        setDescricao(found.nome);
+                        setDescontoPercentual(found.descontoPercentual ?? 0);
+                      } else {
+                        setDescricao("");
+                        setDescontoPercentual(0);
+                      }
+                    }}
+                    required
+                  >
+                    <option value="">📋 ESCOLHER OPÇÃO PRÉ-CADASTRADA...</option>
+                    {presetsDisponiveis.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.nome} {p.descontoPercentual > 0 ? `(-${p.descontoPercentual}% DESC.)` : "(SEM DESCONTO)"}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {descontoPercentual > 0 && (
+                  <div className="flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 text-emerald-800 px-3 py-1.5 rounded-xl text-[11px] font-mono font-bold">
+                    <Percent className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>Desconto automático aplicado: {descontoPercentual}%</span>
+                  </div>
+                )}
+              </div>
             ) : (
               <input
                 type="text"
                 className="w-full bg-slate-50 border border-slate-200 focus:bg-white p-3 rounded-xl outline-none font-bold text-xs text-slate-800 tracking-wide transition-soft"
-                placeholder={tipo === "entrada" ? "Ex: Consumo Equipe" : tipo === "saida" ? "Ex: Sangria Banco" : "Nome do cliente devedor (Ex: João Silva)"}
+                placeholder={
+                  tipo === "entrada"
+                    ? "Ex: Consumo Equipe"
+                    : tipo === "saida"
+                    ? "Ex: Sangria Banco"
+                    : tipo === "ajuste"
+                    ? "Ex: Ajuste Troco / Quebra"
+                    : "Nome do cliente devedor (Ex: João Silva)"
+                }
                 value={descricao}
                 onChange={(e) => setDescricao(e.target.value)}
                 required
@@ -363,7 +560,7 @@ export default function ModalLancamento({ isOpen, onClose, tipo, itemToEdit, onS
               </button>
             </div>
             <p className="text-[10px] text-slate-400 font-sans italic">
-              Você pode somar múltiplos recibos neste lançamento. Digite o valor e clique em &quot;Somar&quot;.
+              Você pode somar múltiplos valores neste lançamento. Digite o valor e clique em &quot;Somar&quot;.
             </p>
           </div>
 
@@ -381,18 +578,52 @@ export default function ModalLancamento({ isOpen, onClose, tipo, itemToEdit, onS
           </div>
 
           {/* SOMA VISOR CARD */}
-          <div className="bg-slate-900 border border-slate-800 p-4.5 rounded-2xl flex justify-between items-center text-white">
-            <div className="flex flex-col">
-              <span className="font-mono text-[9px] text-[#e4ad31] uppercase tracking-wide flex items-center gap-1 font-bold">
-                <Calculator className="w-3.5 h-3.5 text-[#e4ad31]" /> Soma Consolidada
-              </span>
-              <span className="font-mono text-[9px] text-slate-400 font-bold uppercase mt-1">
-                {contagemTemporaria} {contagemTemporaria === 1 ? 'Adição Salva' : 'Adições Salvas'}
-              </span>
-            </div>
-            <div className="font-mono text-lg text-emerald-400 font-black tracking-tight">
-              R$ {somaTemporaria.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-            </div>
+          <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl text-white space-y-2">
+            {descontoPercentual > 0 ? (
+              <>
+                <div className="flex justify-between items-center text-[11px] font-mono border-b border-slate-800 pb-2">
+                  <span className="text-slate-400 uppercase font-bold">Valor Somado Normal:</span>
+                  <span className="text-slate-200 font-bold">
+                    R$ {valorNormalTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center text-[11px] font-mono border-b border-slate-800 pb-2">
+                  <span className="text-amber-400 uppercase font-bold">
+                    Desconto ({descontoPercentual}%):
+                  </span>
+                  <span className="text-amber-400 font-bold">
+                    - R$ {valorDesconto.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center pt-0.5">
+                  <div className="flex flex-col">
+                    <span className="font-mono text-[9px] text-emerald-400 uppercase tracking-wide flex items-center gap-1 font-bold">
+                      <Calculator className="w-3.5 h-3.5 text-emerald-400" /> Valor Final Descontado
+                    </span>
+                    <span className="font-mono text-[9px] text-slate-400 font-bold uppercase mt-0.5">
+                      {contagemTemporaria} {contagemTemporaria === 1 ? "Adição Salva" : "Adições Salvas"}
+                    </span>
+                  </div>
+                  <div className="font-mono text-lg text-emerald-400 font-black tracking-tight">
+                    R$ {valorFinalCalculado.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="flex justify-between items-center">
+                <div className="flex flex-col">
+                  <span className="font-mono text-[9px] text-[#e4ad31] uppercase tracking-wide flex items-center gap-1 font-bold">
+                    <Calculator className="w-3.5 h-3.5 text-[#e4ad31]" /> Soma Consolidada
+                  </span>
+                  <span className="font-mono text-[9px] text-slate-400 font-bold uppercase mt-1">
+                    {contagemTemporaria} {contagemTemporaria === 1 ? "Adição Salva" : "Adições Salvas"}
+                  </span>
+                </div>
+                <div className="font-mono text-lg text-emerald-400 font-black tracking-tight">
+                  R$ {valorNormalTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* ADDED SUB-VALUES LIST */}
@@ -426,7 +657,6 @@ export default function ModalLancamento({ isOpen, onClose, tipo, itemToEdit, onS
 
           {/* Actions Footer */}
           <div className="space-y-2.5 pt-3 border-t border-slate-100">
-            {/* Primary actions: Cancelar vs Salvar */}
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
@@ -443,7 +673,6 @@ export default function ModalLancamento({ isOpen, onClose, tipo, itemToEdit, onS
               </button>
             </div>
 
-            {/* Print actions: Apenas Imprimir vs Salvar e Imprimir */}
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"

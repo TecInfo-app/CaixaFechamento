@@ -4,7 +4,15 @@
  */
 
 export type ShiftType = 'Dia' | 'Noite';
-export type LancamentoType = 'entrada' | 'saida' | 'pendente';
+export type LancamentoType = 'entrada' | 'saida' | 'ajuste' | 'pendente';
+export type PresetDestino = 'entrada' | 'saida' | 'ajuste';
+
+export interface PresetLancamento {
+  id: string;
+  nome: string;
+  descontoPercentual: number;
+  destinos: PresetDestino[];
+}
 
 export interface PagamentoPendente {
   id: string;
@@ -15,6 +23,8 @@ export interface PagamentoPendente {
 export interface Lancamento {
   id: number;
   valor: number;
+  valorOriginal?: number;
+  descontoPercentual?: number;
   descricao: string;
   tipo: LancamentoType;
   turno: ShiftType;
@@ -28,6 +38,8 @@ export interface Lancamento {
 export interface Venda {
   id: number;
   servico: number;
+  taxaEntrega?: number;
+  itensBase?: number;
   itens: number;
   turno: ShiftType;
   data: string;
@@ -78,6 +90,7 @@ export interface LocalDB {
   historicoFechamentos: Fechamento[];
   lojas?: string[];
   operadores?: string[];
+  presetsLancamentos?: PresetLancamento[];
   ultimaNotificacaoManual?: NotificacaoManual;
 }
 

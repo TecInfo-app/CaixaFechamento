@@ -96,15 +96,36 @@ export default function PrintAreaElement({
               <>
                 <p><b>DATA:</b> {activeItem.data.split("-").reverse().join("/")}</p>
                 <p><b>TURNO:</b> {activeItem.turno?.toUpperCase()}</p>
-                <p><b>CATEGORIA:</b> {activeItem.tipo.toUpperCase()}</p>
+                <p>
+                  <b>CATEGORIA:</b>{" "}
+                  {activeItem.tipo === "entrada"
+                    ? "CONSUMO / ENTRADA"
+                    : activeItem.tipo === "saida"
+                    ? "DINHEIRO E SAÍDA"
+                    : activeItem.tipo === "ajuste"
+                    ? "AJUSTE"
+                    : String(activeItem.tipo).toUpperCase()}
+                </p>
                 <p className="whitespace-pre-wrap"><b>DESC:</b> {activeItem.descricao}</p>
                 {activeItem.observacao && <p className="whitespace-pre-wrap"><b>OBS:</b> {activeItem.observacao}</p>}
               </>
             )}
           </div>
           <hr className="border-t border-dashed border-black my-2" />
+          {activeItem.descontoPercentual && activeItem.descontoPercentual > 0 && activeItem.valorOriginal !== undefined && (
+            <div className="space-y-0.5 text-xs mb-1">
+              <div className="flex justify-between">
+                <span>VALOR NORMAL:</span>
+                <span>R$ {activeItem.valorOriginal.toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>DESCONTO ({activeItem.descontoPercentual}%):</span>
+                <span>- R$ {(activeItem.valorOriginal - activeItem.valor).toFixed(2)}</span>
+              </div>
+            </div>
+          )}
           <div className="text-right text-base font-black">
-            VALOR: R$ {activeItem.valor.toFixed(2)}
+            {activeItem.descontoPercentual && activeItem.descontoPercentual > 0 ? "VALOR FINAL:" : "VALOR:"} R$ {activeItem.valor.toFixed(2)}
           </div>
           <div className="text-center text-[10px] mt-6 border-t border-black pt-2">
             Assinatura: ___________________________
@@ -141,6 +162,12 @@ export default function PrintAreaElement({
               <span>TAXAS DE SERVIÇO:</span>
               <span className="font-bold">R$ {(activeFechamento.vendas || []).reduce((vSum, v) => vSum + (v?.servico ?? 0), 0).toFixed(2)}</span>
             </div>
+            {(activeFechamento.vendas || []).reduce((vSum, v) => vSum + (v?.taxaEntrega ?? 0), 0) > 0 && (
+              <div className="flex justify-between">
+                <span>TAXAS DE ENTREGA:</span>
+                <span className="font-bold">R$ {(activeFechamento.vendas || []).reduce((vSum, v) => vSum + (v?.taxaEntrega ?? 0), 0).toFixed(2)}</span>
+              </div>
+            )}
             <hr className="border-t border-dashed border-black my-2" />
             
             <div className="flex justify-between font-bold">
@@ -151,21 +178,35 @@ export default function PrintAreaElement({
               <div className="pl-3 pr-1 py-0.5 text-[11px] text-slate-750 font-mono border-l border-dashed border-slate-350 space-y-0.5 my-1">
                 {(activeFechamento.lancamentos || []).filter(l => l && l.tipo === 'entrada').map((l) => (
                   <div key={l?.id} className="flex justify-between">
-                    <span className="truncate max-w-[160px]">- {l?.descricao || 'Sem descrição'}{l?.observacao ? ` (${l.observacao})` : ''}</span>
+                    <span className="truncate max-w-[160px]">- {l?.descricao || 'Sem descrição'}{l?.descontoPercentual ? ` (-${l.descontoPercentual}%)` : ''}{l?.observacao ? ` (${l.observacao})` : ''}</span>
                     <span>R$ {(l?.valor ?? 0).toFixed(2)}</span>
                   </div>
                 ))}
               </div>
             )}
             <div className="flex justify-between font-bold">
-              <span>(-) SAÍDAS (DINHEIRO):</span>
+              <span>(-) DINHEIRO E SAÍDAS:</span>
               <span>R$ {(activeFechamento.lancamentos || []).filter(l => l && l.tipo === 'saida').reduce((sum, l) => sum + (l?.valor ?? 0), 0).toFixed(2)}</span>
             </div>
             {(activeFechamento.lancamentos || []).filter(l => l && l.tipo === 'saida').length > 0 && (
               <div className="pl-3 pr-1 py-0.5 text-[11px] text-slate-750 font-mono border-l border-dashed border-slate-350 space-y-0.5 my-1">
                 {(activeFechamento.lancamentos || []).filter(l => l && l.tipo === 'saida').map((l) => (
                   <div key={l?.id} className="flex justify-between">
-                    <span className="truncate max-w-[160px]">- {l?.descricao || 'Sem descrição'}{l?.observacao ? ` (${l.observacao})` : ''}</span>
+                    <span className="truncate max-w-[160px]">- {l?.descricao || 'Sem descrição'}{l?.descontoPercentual ? ` (-${l.descontoPercentual}%)` : ''}{l?.observacao ? ` (${l.observacao})` : ''}</span>
+                    <span>R$ {(l?.valor ?? 0).toFixed(2)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="flex justify-between font-bold">
+              <span>⚖️ AJUSTES:</span>
+              <span>R$ {(activeFechamento.lancamentos || []).filter(l => l && l.tipo === 'ajuste').reduce((sum, l) => sum + (l?.valor ?? 0), 0).toFixed(2)}</span>
+            </div>
+            {(activeFechamento.lancamentos || []).filter(l => l && l.tipo === 'ajuste').length > 0 && (
+              <div className="pl-3 pr-1 py-0.5 text-[11px] text-slate-750 font-mono border-l border-dashed border-slate-350 space-y-0.5 my-1">
+                {(activeFechamento.lancamentos || []).filter(l => l && l.tipo === 'ajuste').map((l) => (
+                  <div key={l?.id} className="flex justify-between">
+                    <span className="truncate max-w-[160px]">- {l?.descricao || 'Sem descrição'}{l?.descontoPercentual ? ` (-${l.descontoPercentual}%)` : ''}{l?.observacao ? ` (${l.observacao})` : ''}</span>
                     <span>R$ {(l?.valor ?? 0).toFixed(2)}</span>
                   </div>
                 ))}
@@ -195,8 +236,9 @@ export default function PrintAreaElement({
             {(() => {
               const vEnt = (activeFechamento.lancamentos || []).filter(l => l && l.tipo === 'entrada').reduce((a,b) => a + (b?.valor ?? 0), 0);
               const vSai = (activeFechamento.lancamentos || []).filter(l => l && l.tipo === 'saida').reduce((a,b) => a + (b?.valor ?? 0), 0);
+              const vAju = (activeFechamento.lancamentos || []).filter(l => l && l.tipo === 'ajuste').reduce((a,b) => a + (b?.valor ?? 0), 0);
               const vPen = (activeFechamento.lancamentos || []).filter(l => l && l.tipo === 'pendente').reduce((a,b) => a + (b?.valor ?? 0), 0);
-              const voltLiq = (vEnt + vSai + vPen + (activeFechamento.saldoFinal ?? 0)) - (activeFechamento.saldoInicial ?? 0);
+              const voltLiq = (vEnt + vSai + vAju + vPen + (activeFechamento.saldoFinal ?? 0)) - (activeFechamento.saldoInicial ?? 0);
               const fItens = (activeFechamento.vendas || []).reduce((vSum, v) => vSum + (v?.itens ?? 0), 0);
               const diferenca = voltLiq - fItens;
               

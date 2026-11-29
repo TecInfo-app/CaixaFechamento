@@ -7,7 +7,9 @@
       "properties": {
         "id": { "type": "number", "description": "Unique timestamp id" },
         "servico": { "type": "number", "description": "Service charge amount" },
-        "itens": { "type": "number", "description": "Items total revenue" },
+        "taxaEntrega": { "type": "number", "description": "Delivery fee amount" },
+        "itensBase": { "type": "number", "description": "Base items amount before adding fees" },
+        "itens": { "type": "number", "description": "Combined items, service, and delivery fee total" },
         "turno": { "type": "string", "enum": ["Dia", "Noite"], "description": "Shift name" },
         "data": { "type": "string", "description": "ISO date string (YYYY-MM-DD)" },
         "loja": { "type": "string", "description": "Store name identifier" }
@@ -16,19 +18,33 @@
     },
     "Lancamento": {
       "title": "Lancamento",
-      "description": "Ledger entry for deposits, cash payouts, or pending tab accounts.",
+      "description": "Ledger entry for deposits, cash payouts, adjustments, or pending tab accounts.",
       "type": "object",
       "properties": {
         "id": { "type": "number", "description": "Unique timestamp id" },
-        "valor": { "type": "number", "description": "Entry amount" },
+        "valor": { "type": "number", "description": "Entry final amount" },
+        "valorOriginal": { "type": "number", "description": "Entry gross amount before discount" },
+        "descontoPercentual": { "type": "number", "description": "Applied discount percentage" },
         "descricao": { "type": "string", "description": "Reason or description" },
-        "tipo": { "type": "string", "enum": ["entrada", "saida", "pendente"], "description": "Classification of entry" },
+        "tipo": { "type": "string", "enum": ["entrada", "saida", "ajuste", "pendente"], "description": "Classification of entry" },
         "turno": { "type": "string", "enum": ["Dia", "Noite"], "description": "Shift name" },
         "data": { "type": "string", "description": "ISO date string" },
         "loja": { "type": "string", "description": "Store name identifier" },
         "pagamentos": { "type": "array", "description": "Installments paid for the pending entry" }
       },
       "required": ["id", "valor", "descricao", "tipo", "turno", "data", "loja"]
+    },
+    "PresetLancamento": {
+      "title": "PresetLancamento",
+      "description": "Pre-registered consumption, payout, or adjustment template with optional percentage discount.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "nome": { "type": "string" },
+        "descontoPercentual": { "type": "number" },
+        "destinos": { "type": "array" }
+      },
+      "required": ["id", "nome", "descontoPercentual", "destinos"]
     },
     "DadosManuaisDay": {
       "title": "DadosManuaisDay",
@@ -62,11 +78,12 @@
     },
     "LojasConfig": {
       "title": "LojasConfig",
-      "description": "Custom configuration holding lists of stores and operators.",
+      "description": "Custom configuration holding lists of stores, operators, and presets.",
       "type": "object",
       "properties": {
         "lojas": { "type": "array" },
-        "operadores": { "type": "array" }
+        "operadores": { "type": "array" },
+        "presetsLancamentos": { "type": "array" }
       },
       "required": ["lojas", "operadores"]
     },

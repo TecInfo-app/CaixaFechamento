@@ -122,10 +122,11 @@ export default function ModalHistoricoFechamentos({
                 const vSum = (h.vendas || []).reduce((sum, v) => sum + (v?.itens ?? 0), 0);
                 const entSum = (h.lancamentos || []).filter(l => l && l.tipo === 'entrada').reduce((sum, l) => sum + (l?.valor ?? 0), 0);
                 const saiSum = (h.lancamentos || []).filter(l => l && l.tipo === 'saida').reduce((sum, l) => sum + (l?.valor ?? 0), 0);
+                const ajuSum = (h.lancamentos || []).filter(l => l && l.tipo === 'ajuste').reduce((sum, l) => sum + (l?.valor ?? 0), 0);
                 const penSum = (h.lancamentos || []).filter(l => l && l.tipo === 'pendente').reduce((sum, l) => sum + (l?.valor ?? 0), 0);
                 
                 // Volume líquido
-                const voltLiq = (entSum + saiSum + penSum + (h.saldoFinal ?? 0)) - (h.saldoInicial ?? 0);
+                const voltLiq = (entSum + saiSum + ajuSum + penSum + (h.saldoFinal ?? 0)) - (h.saldoInicial ?? 0);
                 const diferenca = voltLiq - vSum;
 
                 return (
@@ -156,7 +157,7 @@ export default function ModalHistoricoFechamentos({
                         </div>
 
                         {/* Detalhes Financeiros do Caixa Fechado */}
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2.5 pt-2.5 border-t border-slate-100 text-[10px] font-mono">
+                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mt-2.5 pt-2.5 border-t border-slate-100 text-[10px] font-mono">
                           <div>
                             <span className="text-slate-400 block uppercase text-[8px] font-bold">Vendas:</span>
                             <span className="font-bold text-purple-600">R$ {vSum.toFixed(2)}</span>
@@ -164,6 +165,10 @@ export default function ModalHistoricoFechamentos({
                           <div>
                             <span className="text-slate-400 block uppercase text-[8px] font-bold">Saídas:</span>
                             <span className="font-bold text-rose-600">R$ {saiSum.toFixed(2)}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block uppercase text-[8px] font-bold">Ajustes:</span>
+                            <span className="font-bold text-indigo-600">R$ {ajuSum.toFixed(2)}</span>
                           </div>
                           <div>
                             <span className="text-slate-400 block uppercase text-[8px] font-bold">Gaveta:</span>

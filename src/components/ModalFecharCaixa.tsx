@@ -18,6 +18,7 @@ interface ModalFecharCaixaProps {
     volumeLiquido: number;
     vendasItens: number;
     servicos: number;
+    taxasEntrega?: number;
     diferenca: number;
   };
 }
@@ -102,6 +103,11 @@ export default function ModalFecharCaixa({
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
               <span className="text-[9px] text-slate-400 uppercase block font-bold leading-tight">VENDAS ITENS</span>
               <span className="text-sm font-black text-purple-600">R$ {(sessionData?.vendasItens ?? 0).toFixed(2)}</span>
+              {(sessionData?.taxasEntrega ?? 0) > 0 && (
+                <span className="text-[9px] text-sky-600 block font-bold mt-0.5">
+                  Inclui Tx. Ent: R$ {(sessionData?.taxasEntrega ?? 0).toFixed(2)}
+                </span>
+              )}
             </div>
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
               <span className="text-[9px] text-slate-400 uppercase block font-bold leading-tight">SERVIÇOS</span>
