@@ -118,14 +118,32 @@ export default function PrintAreaElement({
                 <span>VALOR NORMAL:</span>
                 <span>R$ {activeItem.valorOriginal.toFixed(2)}</span>
               </div>
-              <div className="flex justify-between">
-                <span>DESCONTO ({activeItem.descontoPercentual}%):</span>
-                <span>- R$ {(activeItem.valorOriginal - activeItem.valor).toFixed(2)}</span>
-              </div>
+              {activeItem.valorValePago !== undefined ? (
+                <>
+                  <div className="flex justify-between">
+                    <span>DESCONTO ({activeItem.descontoPercentual}%):</span>
+                    <span>R$ {activeItem.valor.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>VALE PAGO (AJUSTES):</span>
+                    <span>R$ {activeItem.valorValePago.toFixed(2)}</span>
+                  </div>
+                </>
+              ) : (
+                <div className="flex justify-between">
+                  <span>DESCONTO ({activeItem.descontoPercentual}%):</span>
+                  <span>- R$ {(activeItem.valorOriginal - activeItem.valor).toFixed(2)}</span>
+                </div>
+              )}
             </div>
           )}
           <div className="text-right text-base font-black">
-            {activeItem.descontoPercentual && activeItem.descontoPercentual > 0 ? "VALOR FINAL:" : "VALOR:"} R$ {activeItem.valor.toFixed(2)}
+            {activeItem.valorValePago !== undefined
+              ? "VALOR ENTRADA:"
+              : activeItem.descontoPercentual && activeItem.descontoPercentual > 0
+              ? "VALOR FINAL:"
+              : "VALOR:"}{" "}
+            R$ {activeItem.valor.toFixed(2)}
           </div>
           <div className="text-center text-[10px] mt-6 border-t border-black pt-2">
             Assinatura: ___________________________

@@ -96,6 +96,81 @@ function addDeletedLancamentoId(id: string | number) {
   } catch {}
 }
 
+function removeDeletedLancamentoId(id: string | number) {
+  try {
+    const set = getDeletedLancamentoIds();
+    if (set.delete(String(id))) {
+      localStorage.setItem("caixa_deleted_lancamento_ids", JSON.stringify(Array.from(set)));
+    }
+  } catch {}
+}
+
+function getValesPagosAutoId(lojaName: string, dataStr: string, turnoStr: ShiftType): number {
+  const key = `VALES_PAGOS|${lojaName}|${dataStr}|${turnoStr}`;
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) {
+    hash = ((hash << 5) - hash + key.charCodeAt(i)) | 0;
+  }
+  return 9000000000000 + (Math.abs(hash) % 900000000000);
+}
+
+function syncValesPagosInLancamentos(
+  list: Lancamento[],
+  lojaName: string,
+  dataStr: string,
+  turnoStr: ShiftType
+): Lancamento[] {
+  const autoId = getValesPagosAutoId(lojaName, dataStr, turnoStr);
+
+  const entradasComVale = list.filter(
+    (l) =>
+      l &&
+      l.tipo === "entrada" &&
+      l.loja === lojaName &&
+      l.data === dataStr &&
+      l.turno === turnoStr &&
+      (l.valorValePago ?? 0) > 0
+  );
+
+  const totalVales =
+    Math.round(entradasComVale.reduce((sum, l) => sum + (l.valorValePago || 0), 0) * 100) / 100;
+
+  const filtered = list.filter(
+    (l) =>
+      !(
+        l &&
+        l.loja === lojaName &&
+        l.data === dataStr &&
+        l.turno === turnoStr &&
+        (l.isValesPagosAuto || l.id === autoId)
+      )
+  );
+
+  if (totalVales > 0) {
+    removeDeletedLancamentoId(autoId);
+    const detalhes = entradasComVale
+      .map((l) => `${l.descricao}: R$ ${(l.valorValePago || 0).toFixed(2).replace(".", ",")}`)
+      .join(" + ");
+
+    const valesEntry: Lancamento = {
+      id: autoId,
+      valor: totalVales,
+      descricao: "VALES PAGOS",
+      tipo: "ajuste",
+      turno: turnoStr,
+      data: dataStr,
+      loja: lojaName,
+      isValesPagosAuto: true,
+      observacao: detalhes,
+      hora: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+    };
+    return [...filtered, valesEntry];
+  } else {
+    addDeletedLancamentoId(autoId);
+    return filtered;
+  }
+}
+
 function getDeletedVendaIds(): Set<string> {
   try {
     const raw = localStorage.getItem("caixa_deleted_venda_ids");
@@ -1207,23 +1282,61 @@ export default function App() {
     tipo: LancamentoType,
     observacao?: string,
     valorOriginal?: number,
-    descontoPercentual?: number
+    descontoPercentual?: number,
+    valorValePago?: number
   ) => {
     if (id) {
       // --- UPDATE EXISTING ENTRY ---
+      const existingItem =
+        (localDB.lancamentos || []).find((l) => String(l.id) === String(id)) ||
+        (caixaTurno.lancamentos || []).find((l) => String(l.id) === String(id));
+      const targetLoja = existingItem?.loja || loja;
+      const targetData = existingItem?.data || data;
+      const targetTurno = existingItem?.turno || turno;
+
       // Update in LocalDB
-      const updatedLancamentos = (localDB.lancamentos || []).map((l) =>
+      const rawUpdatedLancamentos = (localDB.lancamentos || []).map((l) =>
         String(l.id) === String(id)
-          ? { ...l, descricao, valor, tipo, observacao, valorOriginal, descontoPercentual }
+          ? {
+              ...l,
+              descricao,
+              valor,
+              tipo,
+              observacao,
+              valorOriginal,
+              descontoPercentual,
+              valorValePago
+            }
           : l
+      );
+      const updatedLancamentos = syncValesPagosInLancamentos(
+        rawUpdatedLancamentos,
+        targetLoja,
+        targetData,
+        targetTurno
       );
       saveLocalDBToStorage({ ...localDB, lancamentos: updatedLancamentos });
 
       // Update in active session
-      const updatedSessionLancamentos = (caixaTurno.lancamentos || []).map((l) =>
+      const rawUpdatedSessionLancamentos = (caixaTurno.lancamentos || []).map((l) =>
         String(l.id) === String(id)
-          ? { ...l, descricao, valor, tipo, observacao, valorOriginal, descontoPercentual }
+          ? {
+              ...l,
+              descricao,
+              valor,
+              tipo,
+              observacao,
+              valorOriginal,
+              descontoPercentual,
+              valorValePago
+            }
           : l
+      );
+      const updatedSessionLancamentos = syncValesPagosInLancamentos(
+        rawUpdatedSessionLancamentos,
+        targetLoja,
+        targetData,
+        targetTurno
       );
       saveSessionToStorage({ ...caixaTurno, lancamentos: updatedSessionLancamentos });
     } else {
@@ -1233,6 +1346,7 @@ export default function App() {
         valor,
         valorOriginal,
         descontoPercentual,
+        valorValePago,
         descricao,
         tipo,
         turno,
@@ -1242,10 +1356,17 @@ export default function App() {
         hora: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
       };
 
-      const updatedLancamentos = [...(localDB.lancamentos || []), newLancamento];
+      const rawUpdatedLancamentos = [...(localDB.lancamentos || []), newLancamento];
+      const updatedLancamentos = syncValesPagosInLancamentos(rawUpdatedLancamentos, loja, data, turno);
       saveLocalDBToStorage({ ...localDB, lancamentos: updatedLancamentos });
 
-      const updatedSessionLancamentos = [...(caixaTurno.lancamentos || []), newLancamento];
+      const rawUpdatedSessionLancamentos = [...(caixaTurno.lancamentos || []), newLancamento];
+      const updatedSessionLancamentos = syncValesPagosInLancamentos(
+        rawUpdatedSessionLancamentos,
+        loja,
+        data,
+        turno
+      );
       saveSessionToStorage({ ...caixaTurno, lancamentos: updatedSessionLancamentos });
     }
     setLancamentoToEdit(null);
@@ -1255,13 +1376,35 @@ export default function App() {
   const handleExcluirLancamento = (id: number) => {
     if (!confirm("Tem certeza de que deseja excluir este lançamento?")) return;
 
+    const targetItem =
+      (localDB.lancamentos || []).find((l) => String(l.id) === String(id)) ||
+      (caixaTurno.lancamentos || []).find((l) => String(l.id) === String(id));
+
     addDeletedLancamentoId(id);
 
-    const updatedLancamentos = (localDB.lancamentos || []).filter((l) => String(l.id) !== String(id));
-    saveLocalDBToStorage({ ...localDB, lancamentos: updatedLancamentos });
+    const rawUpdatedLancamentos = (localDB.lancamentos || []).filter((l) => String(l.id) !== String(id));
+    const rawUpdatedSessionLancamentos = (caixaTurno.lancamentos || []).filter((l) => String(l.id) !== String(id));
 
-    const updatedSessionLancamentos = (caixaTurno.lancamentos || []).filter((l) => String(l.id) !== String(id));
-    saveSessionToStorage({ ...caixaTurno, lancamentos: updatedSessionLancamentos });
+    if (targetItem && !targetItem.isValesPagosAuto && targetItem.tipo === "entrada" && (targetItem.valorValePago ?? 0) > 0) {
+      const updatedLancamentos = syncValesPagosInLancamentos(
+        rawUpdatedLancamentos,
+        targetItem.loja,
+        targetItem.data,
+        targetItem.turno
+      );
+      saveLocalDBToStorage({ ...localDB, lancamentos: updatedLancamentos });
+
+      const updatedSessionLancamentos = syncValesPagosInLancamentos(
+        rawUpdatedSessionLancamentos,
+        targetItem.loja,
+        targetItem.data,
+        targetItem.turno
+      );
+      saveSessionToStorage({ ...caixaTurno, lancamentos: updatedSessionLancamentos });
+    } else {
+      saveLocalDBToStorage({ ...localDB, lancamentos: rawUpdatedLancamentos });
+      saveSessionToStorage({ ...caixaTurno, lancamentos: rawUpdatedSessionLancamentos });
+    }
   };
 
   // Edit Entry Trigger
@@ -2671,7 +2814,9 @@ export default function App() {
                             </span>
                             {l.descontoPercentual && l.valorOriginal !== undefined && (
                               <span className="text-[10px] font-mono text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded inline-block mt-1">
-                                Normal: R$ {l.valorOriginal.toFixed(2)} (-{l.descontoPercentual}%)
+                                {l.valorValePago !== undefined
+                                  ? `Normal: R$ ${l.valorOriginal.toFixed(2)} (${l.descontoPercentual}%) • Vale: R$ ${l.valorValePago.toFixed(2)}`
+                                  : `Normal: R$ ${l.valorOriginal.toFixed(2)} (-${l.descontoPercentual}%)`}
                               </span>
                             )}
                             {l.observacao && (
@@ -2805,6 +2950,11 @@ export default function App() {
                             <span className="font-mono font-bold text-on-surface text-xs md:text-sm">
                               R$ {l.valor.toFixed(2)}
                             </span>
+                            {l.isValesPagosAuto && (
+                              <span className="text-[10px] font-mono text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded inline-block mt-1">
+                                Soma Automática (Vales Pagos)
+                              </span>
+                            )}
                             {l.descontoPercentual && l.valorOriginal !== undefined && (
                               <span className="text-[10px] font-mono text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded inline-block mt-1">
                                 Normal: R$ {l.valorOriginal.toFixed(2)} (-{l.descontoPercentual}%)
@@ -3025,13 +3175,14 @@ export default function App() {
                 .map((l) => l.descricao.trim())
             )
           ).sort() as string[]}
-          onPrint={(descricao, valor, tipo, observacao, valorOriginal, descontoPercentual) => {
+          onPrint={(descricao, valor, tipo, observacao, valorOriginal, descontoPercentual, valorValePago) => {
             const tempItem: Lancamento = {
               id: Date.now(),
               descricao,
               valor,
               valorOriginal,
               descontoPercentual,
+              valorValePago,
               tipo,
               turno,
               data,

@@ -25,6 +25,8 @@ export interface Lancamento {
   valor: number;
   valorOriginal?: number;
   descontoPercentual?: number;
+  valorValePago?: number;
+  isValesPagosAuto?: boolean;
   descricao: string;
   tipo: LancamentoType;
   turno: ShiftType;

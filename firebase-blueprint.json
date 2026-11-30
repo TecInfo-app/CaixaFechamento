@@ -25,6 +25,8 @@
         "valor": { "type": "number", "description": "Entry final amount" },
         "valorOriginal": { "type": "number", "description": "Entry gross amount before discount" },
         "descontoPercentual": { "type": "number", "description": "Applied discount percentage" },
+        "valorValePago": { "type": "number", "description": "Remaining discounted amount forwarded to Vales Pagos in Ajustes" },
+        "isValesPagosAuto": { "type": "boolean", "description": "Marks the auto-consolidated Vales Pagos adjustment entry" },
         "descricao": { "type": "string", "description": "Reason or description" },
         "tipo": { "type": "string", "enum": ["entrada", "saida", "ajuste", "pendente"], "description": "Classification of entry" },
         "turno": { "type": "string", "enum": ["Dia", "Noite"], "description": "Shift name" },

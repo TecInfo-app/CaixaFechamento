@@ -24,7 +24,8 @@ interface ModalLancamentoProps {
     tipo: LancamentoType,
     observacao?: string,
     valorOriginal?: number,
-    descontoPercentual?: number
+    descontoPercentual?: number,
+    valorValePago?: number
   ) => void;
   onPrint?: (
     descricao: string,
@@ -32,7 +33,8 @@ interface ModalLancamentoProps {
     tipo: LancamentoType,
     observacao?: string,
     valorOriginal?: number,
-    descontoPercentual?: number
+    descontoPercentual?: number,
+    valorValePago?: number
   ) => void;
   existentesClientes?: string[];
   presetsLancamentos?: PresetLancamento[];
@@ -170,15 +172,20 @@ export default function ModalLancamento({
       return;
     }
 
+    const isEntradaComDesconto = tipo === "entrada" && descontoPercentual > 0;
+    const valorParaSalvar = isEntradaComDesconto ? valorDesconto : valorFinalCalculado;
+    const valorValeParaSalvar = isEntradaComDesconto ? valorFinalCalculado : undefined;
+
     const finalDesc = descricao.trim() || resolveDefaultDesc();
     onSave(
       itemToEdit ? itemToEdit.id : null,
       finalDesc,
-      valorFinalCalculado,
+      valorParaSalvar,
       tipo,
       observacao.trim() || undefined,
       descontoPercentual > 0 ? valorNormalTotal : undefined,
-      descontoPercentual > 0 ? descontoPercentual : undefined
+      descontoPercentual > 0 ? descontoPercentual : undefined,
+      valorValeParaSalvar
     );
     onClose();
   };
@@ -201,26 +208,32 @@ export default function ModalLancamento({
       return;
     }
 
+    const isEntradaComDesconto = tipo === "entrada" && descontoPercentual > 0;
+    const valorParaSalvar = isEntradaComDesconto ? valorDesconto : valorFinalCalculado;
+    const valorValeParaSalvar = isEntradaComDesconto ? valorFinalCalculado : undefined;
+
     const finalDesc = descricao.trim() || resolveDefaultDesc();
 
     onSave(
       itemToEdit ? itemToEdit.id : null,
       finalDesc,
-      valorFinalCalculado,
+      valorParaSalvar,
       tipo,
       observacao.trim() || undefined,
       descontoPercentual > 0 ? valorNormalTotal : undefined,
-      descontoPercentual > 0 ? descontoPercentual : undefined
+      descontoPercentual > 0 ? descontoPercentual : undefined,
+      valorValeParaSalvar
     );
 
     if (onPrint) {
       onPrint(
         finalDesc,
-        valorFinalCalculado,
+        valorParaSalvar,
         tipo,
         observacao.trim() || undefined,
         descontoPercentual > 0 ? valorNormalTotal : undefined,
-        descontoPercentual > 0 ? descontoPercentual : undefined
+        descontoPercentual > 0 ? descontoPercentual : undefined,
+        valorValeParaSalvar
       );
     } else {
       alert("Impressão não configurada ou disponível neste contexto.");
@@ -242,16 +255,21 @@ export default function ModalLancamento({
       return;
     }
 
+    const isEntradaComDesconto = tipo === "entrada" && descontoPercentual > 0;
+    const valorParaImprimir = isEntradaComDesconto ? valorDesconto : valorFinalCalculado;
+    const valorValeParaImprimir = isEntradaComDesconto ? valorFinalCalculado : undefined;
+
     const finalDesc = descricao.trim() || resolveDefaultDesc();
 
     if (onPrint) {
       onPrint(
         finalDesc,
-        valorFinalCalculado,
+        valorParaImprimir,
         tipo,
         observacao.trim() || undefined,
         descontoPercentual > 0 ? valorNormalTotal : undefined,
-        descontoPercentual > 0 ? descontoPercentual : undefined
+        descontoPercentual > 0 ? descontoPercentual : undefined,
+        valorValeParaImprimir
       );
     } else {
       alert("Impressão não configurada ou disponível neste contexto.");
@@ -589,16 +607,21 @@ export default function ModalLancamento({
                 </div>
                 <div className="flex justify-between items-center text-[11px] font-mono border-b border-slate-800 pb-2">
                   <span className="text-amber-400 uppercase font-bold">
-                    Desconto ({descontoPercentual}%):
+                    {tipo === "entrada"
+                      ? `Desconto (${descontoPercentual}%) → Entradas:`
+                      : `Desconto (${descontoPercentual}%):`}
                   </span>
                   <span className="text-amber-400 font-bold">
-                    - R$ {valorDesconto.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                    {tipo === "entrada" ? "" : "- "}R$ {valorDesconto.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
                   </span>
                 </div>
                 <div className="flex justify-between items-center pt-0.5">
                   <div className="flex flex-col">
                     <span className="font-mono text-[9px] text-emerald-400 uppercase tracking-wide flex items-center gap-1 font-bold">
-                      <Calculator className="w-3.5 h-3.5 text-emerald-400" /> Valor Final Descontado
+                      <Calculator className="w-3.5 h-3.5 text-emerald-400" />{" "}
+                      {tipo === "entrada"
+                        ? "Valor Final Descontado → Vales Pagos"
+                        : "Valor Final Descontado"}
                     </span>
                     <span className="font-mono text-[9px] text-slate-400 font-bold uppercase mt-0.5">
                       {contagemTemporaria} {contagemTemporaria === 1 ? "Adição Salva" : "Adições Salvas"}
