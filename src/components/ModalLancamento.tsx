@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState, useEffect, KeyboardEvent, FormEvent, MouseEvent } from "react";
+import { useState, useEffect, useRef, KeyboardEvent, FormEvent, MouseEvent } from "react";
 import { X, Plus, Calculator, Trash2, Printer, Percent } from "lucide-react";
 import { Lancamento, LancamentoType, PresetLancamento } from "../types";
 
@@ -59,49 +59,62 @@ export default function ModalLancamento({
   const [selectedPresetId, setSelectedPresetId] = useState<string>("");
   const [descontoPercentual, setDescontoPercentual] = useState<number>(0);
 
+  const prevInitKeyRef = useRef<string | null>(null);
+  const descInputRef = useRef<HTMLInputElement | null>(null);
+  const valueInputRef = useRef<HTMLInputElement | null>(null);
+
   const presetsDisponiveis =
     tipo && tipo !== "pendente"
       ? presetsLancamentos.filter((p) => Array.isArray(p.destinos) && p.destinos.includes(tipo))
       : [];
 
-  // Initialize form states when editing or creating
+  // Initialize form states ONLY when opening or switching target item/type (never on background syncs)
   useEffect(() => {
-    if (isOpen && tipo) {
-      const matchingPresets =
-        tipo !== "pendente"
-          ? presetsLancamentos.filter((p) => Array.isArray(p.destinos) && p.destinos.includes(tipo))
-          : [];
+    if (!isOpen || !tipo) {
+      prevInitKeyRef.current = null;
+      return;
+    }
 
-      if (itemToEdit) {
-        setDescricao(itemToEdit.descricao);
-        setObservacao(itemToEdit.observacao || "");
-        setInputValue("");
-        const initialVal = itemToEdit.valorOriginal ?? itemToEdit.valor;
-        setAdicoes([{ id: "initial", valor: initialVal }]);
-        setOrigemCliente(existentesClientes.includes(itemToEdit.descricao) ? "salvo" : "novo");
+    const initKey = `${tipo}_${itemToEdit ? itemToEdit.id : "new"}`;
+    if (prevInitKeyRef.current === initKey) {
+      return;
+    }
+    prevInitKeyRef.current = initKey;
 
-        const matched = matchingPresets.find(
-          (p) => p.nome.toUpperCase() === itemToEdit.descricao.trim().toUpperCase()
-        );
-        if (matched && (itemToEdit.descontoPercentual ?? 0) === matched.descontoPercentual) {
-          setOrigemModo("preset");
-          setSelectedPresetId(matched.id);
-          setDescontoPercentual(matched.descontoPercentual);
-        } else {
-          setOrigemModo("manual");
-          setSelectedPresetId("");
-          setDescontoPercentual(itemToEdit.descontoPercentual ?? 0);
-        }
+    const matchingPresets =
+      tipo !== "pendente"
+        ? presetsLancamentos.filter((p) => Array.isArray(p.destinos) && p.destinos.includes(tipo))
+        : [];
+
+    if (itemToEdit) {
+      setDescricao(itemToEdit.descricao);
+      setObservacao(itemToEdit.observacao || "");
+      setInputValue("");
+      const initialVal = itemToEdit.valorOriginal ?? itemToEdit.valor;
+      setAdicoes([{ id: "initial", valor: initialVal }]);
+      setOrigemCliente(existentesClientes.includes(itemToEdit.descricao) ? "salvo" : "novo");
+
+      const matched = matchingPresets.find(
+        (p) => p.nome.toUpperCase() === itemToEdit.descricao.trim().toUpperCase()
+      );
+      if (matched && (itemToEdit.descontoPercentual ?? 0) === matched.descontoPercentual) {
+        setOrigemModo("preset");
+        setSelectedPresetId(matched.id);
+        setDescontoPercentual(matched.descontoPercentual);
       } else {
-        setDescricao("");
-        setObservacao("");
-        setInputValue("");
-        setAdicoes([]);
-        setOrigemCliente(existentesClientes.length > 0 ? "salvo" : "novo");
+        setOrigemModo("manual");
         setSelectedPresetId("");
-        setDescontoPercentual(0);
-        setOrigemModo(tipo !== "pendente" && matchingPresets.length > 0 ? "preset" : "manual");
+        setDescontoPercentual(itemToEdit.descontoPercentual ?? 0);
       }
+    } else {
+      setDescricao("");
+      setObservacao("");
+      setInputValue("");
+      setAdicoes([]);
+      setOrigemCliente(existentesClientes.length > 0 ? "salvo" : "novo");
+      setSelectedPresetId("");
+      setDescontoPercentual(0);
+      setOrigemModo(tipo !== "pendente" && matchingPresets.length > 0 ? "preset" : "manual");
     }
   }, [isOpen, itemToEdit, tipo, existentesClientes, presetsLancamentos]);
 
@@ -141,6 +154,7 @@ export default function ModalLancamento({
       handleAddSoma(val);
       setInputValue("");
     }
+    valueInputRef.current?.focus();
   };
 
   const handleRemoveAddition = (id: string) => {
@@ -424,6 +438,7 @@ export default function ModalLancamento({
                   onClick={() => {
                     setOrigemCliente("novo");
                     setDescricao("");
+                    requestAnimationFrame(() => descInputRef.current?.focus());
                   }}
                   className={`py-2 px-3 text-center text-[10px] font-black rounded-lg uppercase transition-all font-sans cursor-pointer ${
                     origemCliente === "novo"
@@ -462,6 +477,7 @@ export default function ModalLancamento({
                     setSelectedPresetId("");
                     setDescontoPercentual(0);
                     if (!itemToEdit) setDescricao("");
+                    requestAnimationFrame(() => descInputRef.current?.focus());
                   }}
                   className={`py-2 px-2 text-center text-[10px] font-black rounded-lg uppercase transition-all font-sans cursor-pointer ${
                     origemModo === "manual"
@@ -532,6 +548,7 @@ export default function ModalLancamento({
               </div>
             ) : (
               <input
+                ref={descInputRef}
                 type="text"
                 className="w-full bg-slate-50 border border-slate-200 focus:bg-white p-3 rounded-xl outline-none font-bold text-xs text-slate-800 tracking-wide transition-soft"
                 placeholder={
@@ -560,6 +577,7 @@ export default function ModalLancamento({
                 <span className="text-slate-400 font-mono text-xs font-bold">R$</span>
               </div>
               <input
+                ref={valueInputRef}
                 type="text"
                 inputMode="decimal"
                 className="w-full bg-slate-50 border border-slate-200 focus:bg-white pl-8 p-3 rounded-xl outline-none font-mono text-xs font-bold text-slate-800 transition-soft"

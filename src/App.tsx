@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState, useEffect, useRef, FormEvent } from "react";
+import { useState, useEffect, useRef, useMemo, FormEvent } from "react";
 import {
   User,
   Settings,
@@ -1040,6 +1040,26 @@ export default function App() {
   // Global Keyboard Shortcuts
   useEffect(() => {
     const handleKeyDown = (e: globalThis.KeyboardEvent) => {
+      // Ignore shortcuts with modifier keys (Ctrl+C, Ctrl+V, Ctrl+A, Alt+I, etc.)
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        return;
+      }
+
+      // Ignore if any modal is currently open so typing or clicking inside modals never resets/switches them
+      if (
+        isVendaOpen ||
+        isLancamentoOpen ||
+        isConsolidadoOpen ||
+        isListaPendentesOpen ||
+        isAbrirCaixaOpen ||
+        isFecharCaixaOpen ||
+        isHistoricoFechamentosOpen ||
+        isCadastroPresetsOpen ||
+        isWelcomeModalOpen
+      ) {
+        return;
+      }
+
       // Ignore if user is inside form elements so they don't trigger actions when typing
       const activeEl = document.activeElement;
       if (
@@ -1124,7 +1144,37 @@ export default function App() {
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [caixaTurno.aberto, caixaTurno.vendas, turno]);
+  }, [
+    caixaTurno.aberto,
+    caixaTurno.vendas,
+    turno,
+    isVendaOpen,
+    isLancamentoOpen,
+    isConsolidadoOpen,
+    isListaPendentesOpen,
+    isAbrirCaixaOpen,
+    isFecharCaixaOpen,
+    isHistoricoFechamentosOpen,
+    isCadastroPresetsOpen,
+    isWelcomeModalOpen
+  ]);
+
+  const existentesClientesLoja = useMemo(
+    () =>
+      Array.from(
+        new Set<string>(
+          (localDB.lancamentos || [])
+            .filter((l) => l.tipo === "pendente" && l.loja === loja)
+            .map((l) => l.descricao.trim())
+        )
+      ).sort(),
+    [localDB.lancamentos, loja]
+  );
+
+  const presetsLancamentosMemo = useMemo(
+    () => localDB.presetsLancamentos || [],
+    [localDB.presetsLancamentos]
+  );
 
   // --- Math Calculations for the Dashboard Metrics ---
   const fTurno = (item: { turno: ShiftType }) => item.turno === turno;
@@ -3167,14 +3217,8 @@ export default function App() {
           tipo={lancamentoTipo}
           itemToEdit={lancamentoToEdit}
           onSave={handleSaveLancamento}
-          presetsLancamentos={localDB.presetsLancamentos || []}
-          existentesClientes={Array.from(
-            new Set<string>(
-              (localDB.lancamentos || [])
-                .filter((l) => l.tipo === "pendente" && l.loja === loja)
-                .map((l) => l.descricao.trim())
-            )
-          ).sort() as string[]}
+          presetsLancamentos={presetsLancamentosMemo}
+          existentesClientes={existentesClientesLoja}
           onPrint={(descricao, valor, tipo, observacao, valorOriginal, descontoPercentual, valorValePago) => {
             const tempItem: Lancamento = {
               id: Date.now(),

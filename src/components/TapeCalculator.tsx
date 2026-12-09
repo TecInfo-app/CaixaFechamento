@@ -80,8 +80,11 @@ function parseBrNumber(rawToken: string): number | null {
   if (clean.includes(",") && clean.includes(".")) {
     clean = clean.replace(/\./g, "").replace(",", ".");
   } else if (clean.includes(",")) {
+    if ((clean.match(/,/g) || []).length > 1) return null;
     clean = clean.replace(",", ".");
   } else if ((clean.match(/\./g) || []).length > 1) {
+    clean = clean.replace(/\./g, "");
+  } else if (/^\d{1,3}\.\d{3}$/.test(clean)) {
     clean = clean.replace(/\./g, "");
   }
 
@@ -110,6 +113,13 @@ function formatCommittedNumStr(numToken: string, op: TapeOp): string {
   return formatTapeNumber(parsed, op);
 }
 
+const COMPLETE_NUM_PATTERN = "(?:\\d+(?:[.,]\\d+)*|[.,]\\d+)";
+const TYPING_NUM_PATTERN = "(?:\\d+(?:[.,]\\d+)*[.,]?|[.,]\\d+)";
+const SUFFIX_LINE_REGEX = new RegExp(`^\\s*(${COMPLETE_NUM_PATTERN})\\s*([+\\-*/×÷−])(?:\\s(.*))?$`);
+const PREFIX_LINE_REGEX = new RegExp(`^\\s*([+\\-*/×÷−])?\\s*(${TYPING_NUM_PATTERN})(?:\\s(.*))?$`);
+const OP_AT_END_REGEX = new RegExp(`^\\s*(${COMPLETE_NUM_PATTERN})\\s*([+\\-*/×÷−])$`);
+const VALID_NUM_BEFORE_EQ_REGEX = new RegExp(`^${TYPING_NUM_PATTERN}$`);
+
 export function parseTapeLine(raw: string): ParsedEntry {
   if (!raw || raw.trim() === "") {
     return { kind: "empty" };
@@ -127,8 +137,8 @@ export function parseTapeLine(raw: string): ParsedEntry {
     };
   }
 
-  // 1. Suffix style: e.g. "100+" or "100,50- obs"
-  const suffixMatch = raw.match(/^\s*(\d+(?:[.,]\d+)?)\s*([+\-*/×÷−])(?:\s(.*))?$/);
+  // 1. Suffix style: e.g. "100+" or "1.000,50- obs"
+  const suffixMatch = raw.match(SUFFIX_LINE_REGEX);
   if (suffixMatch) {
     const val = parseBrNumber(suffixMatch[1]);
     if (val !== null) {
@@ -142,8 +152,8 @@ export function parseTapeLine(raw: string): ParsedEntry {
     }
   }
 
-  // 2. Prefix style or bare number: e.g. "+10 PASSAGEM", "+ 10,00 obs", "-20", "/2", "100,00"
-  const prefixMatch = raw.match(/^\s*([+\-*/×÷−])?\s*(\d+(?:[.,]\d*)?)(?:\s(.*))?$/);
+  // 2. Prefix style or bare number: e.g. "+ 1.000,00 obs", "-20", "/2", "1.000,00"
+  const prefixMatch = raw.match(PREFIX_LINE_REGEX);
   if (prefixMatch) {
     const val = parseBrNumber(prefixMatch[2]);
     if (val !== null) {
@@ -292,6 +302,7 @@ export default function TapeCalculator({ loja, operador, onPrintTape }: TapeCalc
   const calcContainerRef = useRef<HTMLDivElement | null>(null);
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const commentRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const dividerRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Draggable window offset (desktop)
@@ -343,11 +354,19 @@ export default function TapeCalculator({ loja, operador, onPrintTape }: TapeCalc
     [rows]
   );
 
-  // Focus row programmatically — only sets caret position when explicitly requested
+  // Focus ANY row programmatically (entry, total, or divider) — only sets caret position when explicitly requested
   const focusRow = useCallback((id: string, cursorPos?: number, focusComment = false) => {
     setActiveRowId(id);
     requestAnimationFrame(() => {
-      const el = focusComment ? commentRefs.current[id] : inputRefs.current[id];
+      const divEl = dividerRefs.current[id];
+      if (divEl) {
+        divEl.focus();
+        divEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        return;
+      }
+      const el = focusComment
+        ? commentRefs.current[id] || inputRefs.current[id]
+        : inputRefs.current[id] || commentRefs.current[id];
       if (el) {
         el.focus();
         if (typeof cursorPos === "number") {
@@ -369,7 +388,9 @@ export default function TapeCalculator({ loja, operador, onPrintTape }: TapeCalc
         const old = fromRows.find((r) => r.id === t.id);
         if (!old || old.raw !== t.raw) {
           targetRow = t;
-          if (old && t.type === "entry") {
+          if (t.type === "total") {
+            focusComment = true;
+          } else if (old && t.type === "entry") {
             const pt = parseTapeLine(t.raw);
             const po = parseTapeLine(old.raw);
             if (pt.kind === "calc" && po.kind === "calc" && pt.comment !== po.comment && pt.numStr === po.numStr) {
@@ -382,18 +403,24 @@ export default function TapeCalculator({ loja, operador, onPrintTape }: TapeCalc
 
       if (!targetRow) {
         targetRow =
-          targetRows.find((r) => r.id === activeRowId && r.type === "entry") ||
+          targetRows.find((r) => r.id === activeRowId) ||
           [...targetRows].reverse().find((r) => r.type === "entry");
       }
 
-      if (targetRow && targetRow.type === "entry") {
-        const p = parseTapeLine(targetRow.raw);
-        const pos = focusComment
-          ? (p.comment || "").length
-          : p.kind === "calc"
-          ? (p.numStr || "").length
-          : targetRow.raw.length;
-        setTimeout(() => focusRow(targetRow!.id, pos, focusComment), 0);
+      if (targetRow) {
+        if (targetRow.type === "total") {
+          setTimeout(() => focusRow(targetRow!.id, targetRow!.raw.length, focusComment), 0);
+        } else if (targetRow.type === "divider") {
+          setTimeout(() => focusRow(targetRow!.id), 0);
+        } else {
+          const p = parseTapeLine(targetRow.raw);
+          const pos = focusComment
+            ? (p.comment || "").length
+            : p.kind === "calc"
+            ? (p.numStr || "").length
+            : targetRow.raw.length;
+          setTimeout(() => focusRow(targetRow!.id, pos, focusComment), 0);
+        }
       }
     },
     [activeRowId, focusRow]
@@ -443,7 +470,8 @@ export default function TapeCalculator({ loja, operador, onPrintTape }: TapeCalc
           const val = row.totalValue ?? 0;
           const sign = val < 0 ? "-" : "+";
           const formatted = row.hasDivZeroError ? "Erro (/0)" : formatTapeNumber(Math.abs(val));
-          return `================\n${sign} ${formatted}`;
+          const note = row.raw.trim() ? `  ${row.raw.trim()}` : "";
+          return `================\n${sign} ${formatted}${note}`;
         }
         if (row.parsed?.kind === "calc" && !row.parsed.hasOperatorOnly && row.parsed.op && row.parsed.value !== undefined) {
           const numStr = formatTapeNumber(row.parsed.value, row.parsed.op);
@@ -492,7 +520,8 @@ export default function TapeCalculator({ loja, operador, onPrintTape }: TapeCalc
             type: "total",
             isNeg: val < 0,
             hasError: row.hasDivZeroError,
-            formattedValue: formatTapeNumber(Math.abs(val))
+            formattedValue: formatTapeNumber(Math.abs(val)),
+            comment: row.raw.trim() || undefined
           };
         }
         if (row.parsed?.kind === "calc" && !row.parsed.hasOperatorOnly && row.parsed.op && row.parsed.value !== undefined) {
@@ -652,8 +681,8 @@ export default function TapeCalculator({ loja, operador, onPrintTape }: TapeCalc
     // Check if user just started typing an operator or a digit on a blank line
     const parsed = parseTapeLine(value);
     if (parsed.kind === "calc") {
-      // Check if user typed suffix operator e.g. "10+"
-      const opAtEndMatch = value.match(/^\s*(\d+(?:[.,]\d+)?)\s*([+\-*/×÷−])$/);
+      // Check if user typed suffix operator e.g. "10+" or "1.000,00-"
+      const opAtEndMatch = value.match(OP_AT_END_REGEX);
       if (opAtEndMatch) {
         const currentLineRaw = `+ ${formatCommittedNumStr(opAtEndMatch[1], "+")}`;
         const nextOp = normalizeOp(opAtEndMatch[2]);
@@ -720,7 +749,7 @@ export default function TapeCalculator({ loja, operador, onPrintTape }: TapeCalc
         setTimeout(() => focusRow(nextEntryId, 0), 20);
         return;
       }
-      if (/^\d+(?:[.,]\d*)?$/.test(cleanNum)) {
+      if (VALID_NUM_BEFORE_EQ_REGEX.test(cleanNum) && parseBrNumber(cleanNum) !== null) {
         updated[idx] = {
           ...updated[idx],
           raw: `${op} ${formatCommittedNumStr(cleanNum, op)}${comment ? ` ${comment}` : ""}`
@@ -739,10 +768,10 @@ export default function TapeCalculator({ loja, operador, onPrintTape }: TapeCalc
       }
     }
 
-    // 2. User typed an operator (+, -, *, /) at the end (e.g. "10+"):
+    // 2. User typed an operator (+, -, *, /) at the end (e.g. "10+" or "1.000,00-"):
     // keep this number in its aligned column and drop the operator to the line BELOW!
-    const opAtEndMatch = newNumVal.match(/^\s*(\d+(?:[.,]\d+)?)\s*([+\-*/×÷−])$/);
-    if (opAtEndMatch) {
+    const opAtEndMatch = newNumVal.match(OP_AT_END_REGEX);
+    if (opAtEndMatch && parseBrNumber(opAtEndMatch[1]) !== null) {
       const nextOp = normalizeOp(opAtEndMatch[2]);
       const nextEntryId = uid();
       const updated = [...rows];
@@ -865,6 +894,23 @@ export default function TapeCalculator({ loja, operador, onPrintTape }: TapeCalc
     setTimeout(() => focusRow(nextEntryId, 0), 20);
   };
 
+  const navigateVertical = (idx: number, direction: -1 | 1, preferComment: boolean, caretPos?: number) => {
+    const targetIdx = idx + direction;
+    if (targetIdx < 0 || targetIdx >= rows.length) return;
+    const target = rows[targetIdx];
+    if (target.type === "divider") {
+      focusRow(target.id);
+      return;
+    }
+    if (target.type === "total") {
+      focusRow(target.id, caretPos, preferComment);
+      return;
+    }
+    const targetParsed = parseTapeLine(target.raw);
+    const shouldFocusComment = preferComment && targetParsed.kind === "calc";
+    focusRow(target.id, caretPos, shouldFocusComment);
+  };
+
   const handleRowKeyDown = (
     e: React.KeyboardEvent<HTMLInputElement>,
     row: TapeRow,
@@ -964,9 +1010,9 @@ export default function TapeCalculator({ loja, operador, onPrintTape }: TapeCalc
           insertTotalAtActive();
           return;
         }
-        const nextEntry = rows.slice(idx + 1).find((r) => r.type === "entry");
-        if (nextEntry) {
-          focusRow(nextEntry.id, 0);
+        const nextRow = rows[idx + 1];
+        if (nextRow) {
+          focusRow(nextRow.id, 0);
         } else {
           const newId = uid();
           commitRows([...rows, { id: newId, type: "entry", raw: "" }]);
@@ -1049,55 +1095,224 @@ export default function TapeCalculator({ loja, operador, onPrintTape }: TapeCalc
     if (source === "plain" && e.key === "Backspace" && row.raw === "" && rows.length > 1) {
       e.preventDefault();
       const prevRows = rows.filter((r) => r.id !== row.id);
-      let target: TapeRow | undefined;
-      for (let i = idx - 1; i >= 0; i--) {
-        if (rows[i].type === "entry") {
-          target = rows[i];
-          break;
-        }
-      }
-      if (!target) {
-        target = prevRows.find((r) => r.type === "entry");
-      }
+      const target = prevRows[idx - 1] || prevRows[0];
       commitRows(prevRows);
       if (target) {
-        const targetParsed = parseTapeLine(target.raw);
-        setTimeout(
-          () => focusRow(target!.id, (targetParsed.numStr ?? target!.raw).length, false),
-          20
-        );
+        if (target.type === "entry") {
+          const targetParsed = parseTapeLine(target.raw);
+          setTimeout(
+            () => focusRow(target.id, (targetParsed.numStr ?? target.raw).length, false),
+            20
+          );
+        } else {
+          setTimeout(() => focusRow(target.id, 0, false), 20);
+        }
       }
       return;
     }
 
     if (e.key === "ArrowUp") {
-      for (let i = idx - 1; i >= 0; i--) {
-        if (rows[i].type === "entry") {
-          e.preventDefault();
-          focusRow(rows[i].id, undefined, false);
-          return;
-        }
-      }
+      e.preventDefault();
+      navigateVertical(idx, -1, source === "comment", selStart);
+      return;
     }
 
     if (e.key === "ArrowDown") {
-      for (let i = idx + 1; i < rows.length; i++) {
-        if (rows[i].type === "entry") {
-          e.preventDefault();
-          focusRow(rows[i].id, undefined, false);
-          return;
-        }
-      }
+      e.preventDefault();
+      navigateVertical(idx, 1, source === "comment", selStart);
+      return;
     }
   };
 
-  const deleteSpecialRow = (id: string) => {
+  const handleTotalCommentChange = (id: string, value: string) => {
+    setIsAllSelected(false);
+    const updated = rows.map((r) => (r.id === id ? { ...r, raw: value } : r));
+    commitRows(updated);
+  };
+
+  const handleTotalKeyDown = (
+    e: React.KeyboardEvent<HTMLInputElement>,
+    row: TapeRow,
+    idx: number,
+    source: "total-num" | "total-comment"
+  ) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsAllSelected(true);
+      flashStatus("Tudo selecionado (Ctrl+C copia • Backspace/Esc limpa)");
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.shiftKey) handleRedo();
+      else handleUndo();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+      e.preventDefault();
+      e.stopPropagation();
+      handleRedo();
+      return;
+    }
+
+    const inputEl = e.currentTarget;
+    const selStart = inputEl.selectionStart ?? 0;
+    const selEnd = inputEl.selectionEnd ?? 0;
+
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      navigateVertical(idx, -1, source === "total-comment", selStart);
+      return;
+    }
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      navigateVertical(idx, 1, source === "total-comment", selStart);
+      return;
+    }
+    if (source === "total-num" && e.key === "ArrowRight" && selStart === inputEl.value.length) {
+      if (commentRefs.current[row.id]) {
+        e.preventDefault();
+        focusRow(row.id, 0, true);
+        return;
+      }
+    }
+    if (source === "total-comment" && e.key === "ArrowLeft" && selStart === 0 && selEnd === 0) {
+      e.preventDefault();
+      const numEl = inputRefs.current[row.id];
+      if (numEl) {
+        focusRow(row.id, numEl.value.length, false);
+      }
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const nextRow = rows[idx + 1];
+      if (nextRow && nextRow.type === "entry") {
+        focusRow(nextRow.id, 0, false);
+      } else {
+        const newId = uid();
+        const updated = [...rows];
+        updated.splice(idx + 1, 0, { id: newId, type: "entry", raw: "" });
+        commitRows(updated);
+        setTimeout(() => focusRow(newId, 0, false), 20);
+      }
+      return;
+    }
+
+    if (
+      (source === "total-num" && (e.key === "Backspace" || e.key === "Delete")) ||
+      (source === "total-comment" && e.key === "Backspace" && row.raw === "")
+    ) {
+      e.preventDefault();
+      deleteSpecialRow(row.id, idx);
+      return;
+    }
+
+    // Typing a digit or math operator while cursor is on the result opens a new entry right below!
+    if (
+      source === "total-num" &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      /^[0-9+\-*/×÷−]$/.test(e.key)
+    ) {
+      e.preventDefault();
+      const opMatch = /^[+\-*/×÷−]$/.test(e.key);
+      const initialRaw = opMatch ? `${normalizeOp(e.key)} ` : e.key;
+      const newId = uid();
+      const updated = [...rows];
+      updated.splice(idx + 1, 0, { id: newId, type: "entry", raw: initialRaw });
+      commitRows(updated);
+      setTimeout(() => focusRow(newId, initialRaw.length, false), 20);
+      return;
+    }
+  };
+
+  const handleDividerKeyDown = (
+    e: React.KeyboardEvent<HTMLDivElement>,
+    row: TapeRow,
+    idx: number
+  ) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsAllSelected(true);
+      flashStatus("Tudo selecionado (Ctrl+C copia • Backspace/Esc limpa)");
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.shiftKey) handleRedo();
+      else handleUndo();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+      e.preventDefault();
+      e.stopPropagation();
+      handleRedo();
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      navigateVertical(idx, -1, false, 0);
+      return;
+    }
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      navigateVertical(idx, 1, false, 0);
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const nextRow = rows[idx + 1];
+      if (nextRow) {
+        focusRow(nextRow.id, 0, false);
+      } else {
+        const newId = uid();
+        const updated = [...rows, { id: newId, type: "entry" as const, raw: "" }];
+        commitRows(updated);
+        setTimeout(() => focusRow(newId, 0, false), 20);
+      }
+      return;
+    }
+    if (e.key === "Backspace" || e.key === "Delete") {
+      e.preventDefault();
+      deleteSpecialRow(row.id, idx);
+      return;
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[0-9+\-*/×÷−]$/.test(e.key)) {
+      e.preventDefault();
+      const opMatch = /^[+\-*/×÷−]$/.test(e.key);
+      const initialRaw = opMatch ? `${normalizeOp(e.key)} ` : e.key;
+      const newId = uid();
+      const updated = [...rows];
+      updated.splice(idx + 1, 0, { id: newId, type: "entry", raw: initialRaw });
+      commitRows(updated);
+      setTimeout(() => focusRow(newId, initialRaw.length, false), 20);
+    }
+  };
+
+  const deleteSpecialRow = (id: string, idxHint?: number) => {
+    const idx = typeof idxHint === "number" ? idxHint : rows.findIndex((r) => r.id === id);
     const nextRows = rows.filter((r) => r.id !== id);
     if (nextRows.length === 0) {
       const freshId = uid();
       commitRows([{ id: freshId, type: "entry", raw: "" }]);
+      setTimeout(() => focusRow(freshId, 0, false), 20);
     } else {
       commitRows(nextRows);
+      const target = nextRows[Math.max(0, idx - 1)] || nextRows[0];
+      if (target) {
+        if (target.type === "entry") {
+          const tp = parseTapeLine(target.raw);
+          setTimeout(() => focusRow(target.id, (tp.numStr ?? target.raw).length, false), 20);
+        } else {
+          setTimeout(() => focusRow(target.id, 0, false), 20);
+        }
+      }
     }
   };
 
@@ -1442,10 +1657,14 @@ export default function TapeCalculator({ loja, operador, onPrintTape }: TapeCalc
               ref={scrollContainerRef}
               onClick={() => {
                 setIsAllSelected(false);
-                const lastEntry = [...rows].reverse().find((r) => r.type === "entry");
-                if (lastEntry) {
-                  const p = parseTapeLine(lastEntry.raw);
-                  focusRow(lastEntry.id, (p.numStr ?? lastEntry.raw).length, false);
+                const lastRow = rows[rows.length - 1];
+                if (lastRow && lastRow.type === "entry") {
+                  const p = parseTapeLine(lastRow.raw);
+                  focusRow(lastRow.id, (p.numStr ?? lastRow.raw).length, false);
+                } else {
+                  const newId = uid();
+                  commitRows([...rows, { id: newId, type: "entry", raw: "" }]);
+                  setTimeout(() => focusRow(newId, 0, false), 20);
                 }
               }}
               className={`flex-1 overflow-y-auto select-text cursor-text ${
@@ -1459,16 +1678,30 @@ export default function TapeCalculator({ loja, operador, onPrintTape }: TapeCalc
                   return (
                     <div
                       key={row.id}
+                      ref={(el) => {
+                        dividerRefs.current[row.id] = el;
+                      }}
+                      tabIndex={0}
+                      onFocus={() => {
+                        setIsAllSelected(false);
+                        setActiveRowId(row.id);
+                      }}
+                      onKeyDown={(e) => handleDividerKeyDown(e, row, idx)}
                       onClick={(e) => {
                         e.stopPropagation();
                         setIsAllSelected(false);
+                        focusRow(row.id);
                       }}
                       style={{ minHeight: `${rowMinHeightPx}px` }}
-                      className={`group border-b px-3 flex items-center justify-between ${
+                      className={`group border-b px-3 flex items-center justify-between outline-none cursor-pointer transition-colors ${
                         isLight ? "border-slate-200" : "border-[#182c42]"
                       } ${
                         isAllSelected
-                          ? "bg-sky-500/20"
+                          ? "bg-sky-500/20 border-l-4 border-l-sky-400 pl-2"
+                          : isActive
+                          ? isLight
+                            ? "bg-amber-100/80 border-l-4 border-l-sky-500 pl-2"
+                            : "bg-[#12263b] border-l-4 border-l-sky-400 pl-2"
                           : isLight
                           ? "bg-amber-50/70"
                           : "bg-[#0e1d2d]"
@@ -1485,7 +1718,10 @@ export default function TapeCalculator({ loja, operador, onPrintTape }: TapeCalc
                       </div>
                       <button
                         type="button"
-                        onClick={() => deleteSpecialRow(row.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          deleteSpecialRow(row.id, idx);
+                        }}
                         title="Remover separador"
                         className={`opacity-0 group-hover:opacity-100 ml-2 transition-opacity cursor-pointer ${
                           isLight ? "text-slate-400 hover:text-rose-600" : "text-slate-500 hover:text-rose-400"
@@ -1501,6 +1737,7 @@ export default function TapeCalculator({ loja, operador, onPrintTape }: TapeCalc
                   const val = row.totalValue ?? 0;
                   const isNeg = val < 0;
                   const isCopied = copiedId === row.id;
+                  const displayResult = row.hasDivZeroError ? "Erro (/0)" : formatTapeNumber(Math.abs(val));
 
                   return (
                     <div
@@ -1508,12 +1745,17 @@ export default function TapeCalculator({ loja, operador, onPrintTape }: TapeCalc
                       onClick={(e) => {
                         e.stopPropagation();
                         setIsAllSelected(false);
+                        focusRow(row.id, undefined, false);
                       }}
-                      className={`group border-b px-3 py-1 ${
+                      className={`group border-b px-3 py-1 transition-colors cursor-text ${
                         isLight ? "border-slate-200" : "border-[#182c42]"
                       } ${
                         isAllSelected
-                          ? "bg-sky-500/25"
+                          ? "bg-sky-500/25 border-l-4 border-l-sky-400 pl-2"
+                          : isActive
+                          ? isLight
+                            ? "bg-sky-50/90 border-l-4 border-l-sky-500 pl-2"
+                            : "bg-[#102b44] border-l-4 border-l-sky-400 pl-2"
                           : isLight
                           ? "bg-slate-50"
                           : "bg-[#0c1a28]"
@@ -1529,7 +1771,11 @@ export default function TapeCalculator({ loja, operador, onPrintTape }: TapeCalc
                         className="flex items-center font-mono"
                       >
                         <span
-                          className={`w-6 text-center font-bold shrink-0 ${
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            focusRow(row.id, 0, false);
+                          }}
+                          className={`w-6 text-center font-bold shrink-0 select-none ${
                             isNeg
                               ? isLight
                                 ? "text-rose-600"
@@ -1542,30 +1788,66 @@ export default function TapeCalculator({ loja, operador, onPrintTape }: TapeCalc
                           {isNeg ? "-" : "+"}
                         </span>
 
-                        {row.hasDivZeroError ? (
-                          <span className={`w-28 text-right font-bold shrink-0 ${isLight ? "text-rose-600" : "text-rose-400"}`}>
-                            Erro (/0)
-                          </span>
-                        ) : (
-                          <span
-                            className={`w-28 text-right font-black tabular-nums shrink-0 ${
-                              isNeg
-                                ? isLight
-                                  ? "text-rose-600"
-                                  : "text-rose-400"
-                                : isLight
-                                ? "text-emerald-600"
-                                : "text-emerald-400"
-                            }`}
-                          >
-                            {formatTapeNumber(Math.abs(val))}
-                          </span>
-                        )}
+                        <input
+                          ref={(el) => {
+                            inputRefs.current[row.id] = el;
+                          }}
+                          type="text"
+                          readOnly
+                          value={displayResult}
+                          onClick={(e) => e.stopPropagation()}
+                          onFocus={() => {
+                            setIsAllSelected(false);
+                            setActiveRowId(row.id);
+                          }}
+                          onKeyDown={(e) => handleTotalKeyDown(e, row, idx, "total-num")}
+                          className={`w-28 text-right font-black tabular-nums shrink-0 bg-transparent outline-none font-mono py-0.5 cursor-text ${
+                            isLight
+                              ? "caret-sky-600 selection:bg-sky-200"
+                              : "caret-sky-400 selection:bg-sky-400/35"
+                          } ${
+                            row.hasDivZeroError || isNeg
+                              ? isLight
+                                ? "text-rose-600"
+                                : "text-rose-400"
+                              : isLight
+                              ? "text-emerald-600"
+                              : "text-emerald-400"
+                          }`}
+                          autoComplete="off"
+                          spellCheck={false}
+                        />
 
-                        <div className="flex items-center gap-1.5 pl-3 flex-1">
+                        <input
+                          ref={(el) => {
+                            commentRefs.current[row.id] = el;
+                          }}
+                          type="text"
+                          value={row.raw}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => handleTotalCommentChange(row.id, e.target.value)}
+                          onKeyDown={(e) => handleTotalKeyDown(e, row, idx, "total-comment")}
+                          onFocus={() => {
+                            setIsAllSelected(false);
+                            setActiveRowId(row.id);
+                          }}
+                          placeholder={isActive ? "obs..." : ""}
+                          className={`flex-1 min-w-0 pl-3 bg-transparent outline-none font-sans text-xs sm:text-sm py-0.5 ${
+                            isLight
+                              ? "text-slate-600 placeholder:text-slate-300 caret-sky-600 selection:bg-sky-200"
+                              : "text-slate-400 placeholder:text-slate-600/70 caret-sky-400 selection:bg-sky-400/35"
+                          }`}
+                          autoComplete="off"
+                          spellCheck={false}
+                        />
+
+                        <div className="flex items-center gap-1 shrink-0 pl-1">
                           <button
                             type="button"
-                            onClick={() => handleCopyValue(val, row.id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCopyValue(val, row.id);
+                            }}
                             title="Copiar resultado"
                             className={`p-1 rounded transition-colors cursor-pointer ${
                               isLight
@@ -1581,9 +1863,12 @@ export default function TapeCalculator({ loja, operador, onPrintTape }: TapeCalc
                           </button>
                           <button
                             type="button"
-                            onClick={() => deleteSpecialRow(row.id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              deleteSpecialRow(row.id, idx);
+                            }}
                             title="Remover linha de total"
-                            className={`opacity-0 group-hover:opacity-100 p-1 rounded transition-opacity cursor-pointer ml-auto ${
+                            className={`opacity-0 group-hover:opacity-100 p-1 rounded transition-opacity cursor-pointer ${
                               isLight ? "text-slate-400 hover:text-rose-600" : "text-slate-500 hover:text-rose-400"
                             }`}
                           >
@@ -1609,7 +1894,11 @@ export default function TapeCalculator({ loja, operador, onPrintTape }: TapeCalc
                     onClick={(e) => {
                       e.stopPropagation();
                       setIsAllSelected(false);
-                      setActiveRowId(row.id);
+                      if (e.target === e.currentTarget) {
+                        focusRow(row.id, undefined, false);
+                      } else {
+                        setActiveRowId(row.id);
+                      }
                     }}
                     style={{
                       minHeight: `${rowMinHeightPx}px`,

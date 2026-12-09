@@ -539,6 +539,11 @@ export default function PrintAreaElement({
                       <span>{l.isNeg ? "-" : "+"} TOTAL:</span>
                       <span>{l.hasError ? "Erro (/0)" : `R$ ${l.formattedValue}`}</span>
                     </div>
+                    {l.comment && (
+                      <div className="text-[12px] font-bold text-right break-words">
+                        {l.comment}
+                      </div>
+                    )}
                   </div>
                 );
               }
