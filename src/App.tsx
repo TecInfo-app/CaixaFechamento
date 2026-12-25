@@ -51,8 +51,20 @@ import {
   PresetLancamento
 } from "./types";
 
-import { doc, getDocFromServer, onSnapshot, setDoc } from "firebase/firestore";
+import { collection, doc, onSnapshot, setDoc } from "firebase/firestore";
 import { db, handleFirestoreError, OperationType } from "./firebase";
+import {
+  CONFIG_COLLECTION,
+  CONFIG_DOC_ID,
+  DADOS_MANUAIS_COLLECTION,
+  FECHAMENTOS_COLLECTION,
+  LANCAMENTOS_COLLECTION,
+  VENDAS_COLLECTION,
+  diffAndSyncLocalDB,
+  migrateLegacyAndRescueLocalData,
+  safeLocalStorageSet,
+  testFirestoreConnection
+} from "./firestoreSync";
 
 import ModalVenda from "./components/ModalVenda";
 import ModalLancamento from "./components/ModalLancamento";
@@ -203,89 +215,7 @@ function addDeletedPresetId(id: string) {
   } catch {}
 }
 
-// Helper function to safely merge local and remote DBs without wiping entries or resurrecting deleted ones
-function mergeLocalDBs(local: LocalDB, remote: LocalDB): LocalDB {
-  // Filter out any obsolete dummy stores like "Loja Matriz" or "Filial Centro"
-  const cleanFilter = (s: string) => !["Loja Matriz", "Filial Centro", "Filial Shopping"].includes(s);
-  const cleanLocalLojas = (local.lojas || []).filter(cleanFilter);
-  const cleanRemoteLojas = (remote.lojas || []).filter(cleanFilter);
-
-  const lojasSet = new Set([...cleanRemoteLojas, ...cleanLocalLojas]);
-  const lojas = lojasSet.size > 0 ? Array.from(lojasSet) : DEFAULT_LOJAS;
-
-  const cleanLocalOps = (local.operadores || []).filter((o) => !["Operador", "Gerente", "Operador Noite"].includes(o));
-  const cleanRemoteOps = (remote.operadores || []).filter((o) => !["Operador", "Gerente", "Operador Noite"].includes(o));
-
-  const operadoresSet = new Set([...cleanRemoteOps, ...cleanLocalOps]);
-  const operadores = operadoresSet.size > 0 ? Array.from(operadoresSet) : DEFAULT_OPERADORES;
-
-  const deletedLancamentos = getDeletedLancamentoIds();
-  const lancamentosMap = new Map<string, Lancamento>();
-  (remote.lancamentos || []).forEach((l) => {
-    if (l && l.id && !deletedLancamentos.has(String(l.id))) {
-      lancamentosMap.set(String(l.id), l);
-    }
-  });
-  (local.lancamentos || []).forEach((l) => {
-    if (l && l.id && !deletedLancamentos.has(String(l.id)) && !lancamentosMap.has(String(l.id))) {
-      lancamentosMap.set(String(l.id), l);
-    }
-  });
-  const lancamentos = Array.from(lancamentosMap.values()).sort((a, b) => Number(a.id) - Number(b.id));
-
-  const deletedVendas = getDeletedVendaIds();
-  const vendasMap = new Map<string, Venda>();
-  (remote.vendas || []).forEach((v) => {
-    if (v && v.id && !deletedVendas.has(String(v.id))) {
-      vendasMap.set(String(v.id), v);
-    }
-  });
-  (local.vendas || []).forEach((v) => {
-    if (v && v.id && !deletedVendas.has(String(v.id)) && !vendasMap.has(String(v.id))) {
-      vendasMap.set(String(v.id), v);
-    }
-  });
-  const vendas = Array.from(vendasMap.values()).sort((a, b) => Number(a.id) - Number(b.id));
-
-  const fechamentosMap = new Map<number, Fechamento>();
-  (remote.historicoFechamentos || []).forEach((h) => { if (h && h.id) fechamentosMap.set(h.id, h); });
-  (local.historicoFechamentos || []).forEach((h) => { if (h && h.id && !fechamentosMap.has(h.id)) fechamentosMap.set(h.id, h); });
-  const historicoFechamentos = Array.from(fechamentosMap.values()).sort((a, b) => a.id - b.id);
-
-  const deletedPresets = getDeletedPresetIds();
-  const presetsMap = new Map<string, PresetLancamento>();
-  (remote.presetsLancamentos || []).forEach((p) => {
-    if (p && p.id && !deletedPresets.has(String(p.id))) {
-      presetsMap.set(String(p.id), p);
-    }
-  });
-  (local.presetsLancamentos || []).forEach((p) => {
-    if (p && p.id && !deletedPresets.has(String(p.id)) && !presetsMap.has(String(p.id))) {
-      presetsMap.set(String(p.id), p);
-    }
-  });
-  const presetsLancamentos = Array.from(presetsMap.values());
-
-  const dadosManuais = { ...(local.dadosManuais || {}), ...(remote.dadosManuais || {}) };
-
-  const notifRemote = remote.ultimaNotificacaoManual;
-  const notifLocal = local.ultimaNotificacaoManual;
-  let ultimaNotificacaoManual = notifRemote;
-  if (!ultimaNotificacaoManual || (notifLocal && notifLocal.id > (notifRemote?.id || 0))) {
-    ultimaNotificacaoManual = notifLocal;
-  }
-
-  return {
-    lojas,
-    operadores,
-    lancamentos,
-    vendas,
-    historicoFechamentos,
-    presetsLancamentos,
-    dadosManuais,
-    ultimaNotificacaoManual
-  };
-}
+// Note: legacy single-document merge helper removed — records now sync per-document in separate Firestore collections.
 
 // Helper to safely merge cashier shift sessions without losing local transactions or resurrecting deleted ones
 function mergeCaixaSessions(local: CaixaTurno, remote: CaixaTurno): CaixaTurno {
@@ -420,6 +350,10 @@ export default function App() {
       operadores: DEFAULT_OPERADORES
     };
   });
+  const localDBRef = useRef<LocalDB>(localDB);
+  useEffect(() => {
+    localDBRef.current = localDB;
+  }, [localDB]);
 
   // --- Current Active Shift Session with immediate localStorage hydration ---
   const [caixaTurno, setCaixaTurno] = useState<CaixaTurno>(() => {
@@ -712,7 +646,8 @@ export default function App() {
     }
 
     setLocalDB(dbParsed);
-    localStorage.setItem("caixa_local_db", JSON.stringify(dbParsed));
+    localDBRef.current = dbParsed;
+    safeLocalStorageSet("caixa_local_db", JSON.stringify(dbParsed));
 
     // Ensure store selection is consistent with registered stores
     const savedLoja = localStorage.getItem("caixa_active_loja");
@@ -734,6 +669,122 @@ export default function App() {
     }
 
     testPrintServerConnection();
+    testFirestoreConnection().catch(() => {});
+
+    // Per-collection in-memory state so each Firestore document stays small (< 10 KB, never hitting 1 MiB limit)
+    let configState: {
+      lojas: string[];
+      operadores: string[];
+      presetsLancamentos: PresetLancamento[];
+      ultimaNotificacaoManual?: NotificacaoManual;
+    } = {
+      lojas: dbParsed.lojas || DEFAULT_LOJAS,
+      operadores: dbParsed.operadores || DEFAULT_OPERADORES,
+      presetsLancamentos: dbParsed.presetsLancamentos || [],
+      ultimaNotificacaoManual: dbParsed.ultimaNotificacaoManual
+    };
+    const lancamentosMap = new Map<string, Lancamento>();
+    const vendasMap = new Map<string, Venda>();
+    const fechamentosMap = new Map<string, Fechamento>();
+    const dadosManuaisMap = new Map<string, DadosManuais[string]>();
+
+    let hasRemoteConfig = false;
+    const loadedFlags = {
+      config: false,
+      lancamentos: false,
+      vendas: false,
+      fechamentos: false,
+      dadosManuais: false
+    };
+    let migrationStarted = false;
+
+    const cleanLojasFilter = (s: string) =>
+      !["Loja Matriz", "Filial Centro", "Filial Shopping"].includes(s);
+    const cleanOpsFilter = (o: string) =>
+      !["Operador", "Gerente", "Operador Noite"].includes(o);
+
+    const publishMergedFromCollections = () => {
+      const allLoaded =
+        loadedFlags.config &&
+        loadedFlags.lancamentos &&
+        loadedFlags.vendas &&
+        loadedFlags.fechamentos &&
+        loadedFlags.dadosManuais;
+
+      const nextDB: LocalDB = {
+        lojas: configState.lojas.length > 0 ? configState.lojas : DEFAULT_LOJAS,
+        operadores: configState.operadores.length > 0 ? configState.operadores : DEFAULT_OPERADORES,
+        presetsLancamentos: configState.presetsLancamentos,
+        ultimaNotificacaoManual: configState.ultimaNotificacaoManual,
+        lancamentos: loadedFlags.lancamentos
+          ? Array.from(lancamentosMap.values()).sort((a, b) => Number(a.id) - Number(b.id))
+          : localDBRef.current.lancamentos || [],
+        vendas: loadedFlags.vendas
+          ? Array.from(vendasMap.values()).sort((a, b) => Number(a.id) - Number(b.id))
+          : localDBRef.current.vendas || [],
+        historicoFechamentos: loadedFlags.fechamentos
+          ? Array.from(fechamentosMap.values()).sort((a, b) => Number(a.id) - Number(b.id))
+          : localDBRef.current.historicoFechamentos || [],
+        dadosManuais: loadedFlags.dadosManuais
+          ? Object.fromEntries(dadosManuaisMap.entries())
+          : localDBRef.current.dadosManuais || {}
+      };
+
+      // Keep local cache intact before initial cloud load finishes
+      if (!allLoaded && !hasRemoteConfig) {
+        return;
+      }
+
+      const cloudIsCompletelyEmpty =
+        !hasRemoteConfig &&
+        lancamentosMap.size === 0 &&
+        vendasMap.size === 0 &&
+        fechamentosMap.size === 0 &&
+        dadosManuaisMap.size === 0;
+      const localHasData =
+        (dbParsed.lancamentos?.length || 0) > 0 ||
+        (dbParsed.vendas?.length || 0) > 0 ||
+        (dbParsed.historicoFechamentos?.length || 0) > 0;
+
+      // Avoid flashing empty state or wiping localStorage cache before migration finishes uploading
+      if (!(allLoaded && cloudIsCompletelyEmpty && localHasData)) {
+        setLocalDB(nextDB);
+        localDBRef.current = nextDB;
+        safeLocalStorageSet("caixa_local_db", JSON.stringify(nextDB));
+      }
+
+      // Run one-time safe migration from legacy db_global/local_db AND rescue any unsynced localStorage data
+      if (allLoaded && !migrationStarted) {
+        migrationStarted = true;
+        setTimeout(() => {
+          migrateLegacyAndRescueLocalData({
+            existingLancamentoIds: new Set(lancamentosMap.keys()),
+            existingVendaIds: new Set(vendasMap.keys()),
+            existingFechamentoIds: new Set(fechamentosMap.keys()),
+            existingDadosManuaisKeys: new Set(dadosManuaisMap.keys()),
+            hasRemoteConfig,
+            deletedLancamentoIds: getDeletedLancamentoIds(),
+            deletedVendaIds: getDeletedVendaIds(),
+            deletedPresetIds: getDeletedPresetIds(),
+            localCachedDB: dbParsed,
+            defaultLojas: DEFAULT_LOJAS,
+            defaultOperadores: DEFAULT_OPERADORES
+          })
+            .then((res) => {
+              if (res.migratedCount > 0) {
+                console.info(
+                  `Migração concluída: ${res.migratedCount} registro(s) organizados em coleções individuais no Firestore.`
+                );
+              }
+              setSyncStatus("connected");
+            })
+            .catch((err) => {
+              setSyncStatus("offline");
+              console.warn("Aviso durante migração automática para coleções Firestore:", err);
+            });
+        }, 0);
+      }
+    };
 
     // 1. Subscribe to status_sistema in Firestore (shares active cashier across PC and mobile)
     const unsubStatus = onSnapshot(
@@ -772,47 +823,45 @@ export default function App() {
       }
     );
 
-    // 2. Subscribe to global DB in Firestore with non-destructive merge
-    const unsubLocalDB = onSnapshot(
-      doc(db, "db_global", "local_db"),
+    // 2. Subscribe to stores / operators / presets / last alert config doc (tiny ~1-5 KB doc)
+    const unsubConfig = onSnapshot(
+      doc(db, CONFIG_COLLECTION, CONFIG_DOC_ID),
       (docSnap) => {
+        loadedFlags.config = true;
         setSyncStatus("connected");
         if (docSnap.exists()) {
-          const remoteDB = docSnap.data() as LocalDB;
+          hasRemoteConfig = true;
+          const remoteCfg = docSnap.data() as Partial<LocalDB>;
+          const filteredLojas = Array.isArray(remoteCfg.lojas)
+            ? remoteCfg.lojas.filter(cleanLojasFilter)
+            : [];
+          const filteredOps = Array.isArray(remoteCfg.operadores)
+            ? remoteCfg.operadores.filter(cleanOpsFilter)
+            : [];
 
-          // Merge remote with current local data so nothing is erased
-          const savedCurrentRaw = localStorage.getItem("caixa_local_db");
-          let currentLocal: LocalDB = dbParsed;
-          if (savedCurrentRaw) {
-            try {
-              currentLocal = JSON.parse(savedCurrentRaw);
-            } catch {}
-          }
+          configState = {
+            lojas: filteredLojas.length > 0 ? filteredLojas : DEFAULT_LOJAS,
+            operadores: filteredOps.length > 0 ? filteredOps : DEFAULT_OPERADORES,
+            presetsLancamentos: Array.isArray(remoteCfg.presetsLancamentos)
+              ? remoteCfg.presetsLancamentos
+              : [],
+            ultimaNotificacaoManual: remoteCfg.ultimaNotificacaoManual
+          };
 
-          const mergedDB = mergeLocalDBs(currentLocal, remoteDB);
-          setLocalDB(mergedDB);
-          localStorage.setItem("caixa_local_db", JSON.stringify(mergedDB));
-
-          // If current selected store is invalid or dummy, adapt to first real store
-          if (mergedDB.lojas && mergedDB.lojas.length > 0) {
+          if (configState.lojas.length > 0) {
             const currentSelected = localStorage.getItem("caixa_active_loja");
-            if (!currentSelected || currentSelected === "Loja Matriz" || !mergedDB.lojas.includes(currentSelected)) {
-              const bestLoja = mergedDB.lojas[0];
+            if (
+              !currentSelected ||
+              currentSelected === "Loja Matriz" ||
+              !configState.lojas.includes(currentSelected)
+            ) {
+              const bestLoja = configState.lojas[0];
               setLoja(bestLoja);
               localStorage.setItem("caixa_active_loja", bestLoja);
             }
           }
 
-          // If local had new entries not yet in remote, sync to Firestore
-          const localCount = (mergedDB.lancamentos?.length || 0) + (mergedDB.vendas?.length || 0);
-          const remoteCount = (remoteDB.lancamentos?.length || 0) + (remoteDB.vendas?.length || 0);
-          if (localCount > remoteCount) {
-            setDoc(doc(db, "db_global", "local_db"), JSON.parse(JSON.stringify(mergedDB))).catch((err) => {
-              console.warn("Aviso ao sincronizar dados locais para Firestore:", err);
-            });
-          }
-
-          const incomingNotif = remoteDB.ultimaNotificacaoManual;
+          const incomingNotif = remoteCfg.ultimaNotificacaoManual;
           if (incomingNotif && incomingNotif.id) {
             if (isFirstSnapshotRef.current) {
               const isBrandNew = Date.now() - incomingNotif.id < 6000;
@@ -833,21 +882,119 @@ export default function App() {
           isFirstSnapshotRef.current = false;
         } else {
           isFirstSnapshotRef.current = false;
-          // Push initial local defaults to newly created Firestore DB
-          setDoc(doc(db, "db_global", "local_db"), JSON.parse(JSON.stringify(dbParsed))).catch((error) => {
-            console.warn("Aviso ao inicializar db_global no Firestore:", error);
-          });
         }
+        publishMergedFromCollections();
       },
       (error) => {
         setSyncStatus("offline");
-        console.warn("Aviso de sincronização db_global Firestore (operando com cache local seguro):", error);
+        console.warn("Aviso de sincronização lojas_config Firestore:", error);
+      }
+    );
+
+    // 3. Subscribe incrementally to individual collections (no 1 MiB limit, low incremental reads)
+    const unsubLancamentos = onSnapshot(
+      collection(db, LANCAMENTOS_COLLECTION),
+      (snapshot) => {
+        snapshot.docChanges().forEach((change) => {
+          if (change.type === "removed") {
+            lancamentosMap.delete(change.doc.id);
+          } else {
+            const item = change.doc.data() as Lancamento;
+            if (item && item.id !== undefined && item.id !== null) {
+              lancamentosMap.set(change.doc.id, item);
+            }
+          }
+        });
+        loadedFlags.lancamentos = true;
+        setSyncStatus("connected");
+        publishMergedFromCollections();
+      },
+      (error) => {
+        setSyncStatus("offline");
+        console.warn("Aviso de sincronização lancamentos Firestore:", error);
+      }
+    );
+
+    const unsubVendas = onSnapshot(
+      collection(db, VENDAS_COLLECTION),
+      (snapshot) => {
+        snapshot.docChanges().forEach((change) => {
+          if (change.type === "removed") {
+            vendasMap.delete(change.doc.id);
+          } else {
+            const item = change.doc.data() as Venda;
+            if (item && item.id !== undefined && item.id !== null) {
+              vendasMap.set(change.doc.id, item);
+            }
+          }
+        });
+        loadedFlags.vendas = true;
+        setSyncStatus("connected");
+        publishMergedFromCollections();
+      },
+      (error) => {
+        setSyncStatus("offline");
+        console.warn("Aviso de sincronização vendas Firestore:", error);
+      }
+    );
+
+    const unsubFechamentos = onSnapshot(
+      collection(db, FECHAMENTOS_COLLECTION),
+      (snapshot) => {
+        snapshot.docChanges().forEach((change) => {
+          if (change.type === "removed") {
+            fechamentosMap.delete(change.doc.id);
+          } else {
+            const item = change.doc.data() as Fechamento;
+            if (item && item.id !== undefined && item.id !== null) {
+              fechamentosMap.set(change.doc.id, item);
+            }
+          }
+        });
+        loadedFlags.fechamentos = true;
+        setSyncStatus("connected");
+        publishMergedFromCollections();
+      },
+      (error) => {
+        setSyncStatus("offline");
+        console.warn("Aviso de sincronização historico_fechamentos Firestore:", error);
+      }
+    );
+
+    const unsubDadosManuais = onSnapshot(
+      collection(db, DADOS_MANUAIS_COLLECTION),
+      (snapshot) => {
+        snapshot.docChanges().forEach((change) => {
+          const dataObj = change.doc.data() as DadosManuais[string] & { key?: string };
+          const mapKey = dataObj?.key || change.doc.id;
+          if (change.type === "removed") {
+            dadosManuaisMap.delete(mapKey);
+          } else if (dataObj) {
+            dadosManuaisMap.set(mapKey, {
+              delivery: dataObj.delivery ?? 0,
+              taxaEntrega: dataObj.taxaEntrega ?? 0,
+              couvert: dataObj.couvert ?? 0,
+              descDelivery: dataObj.descDelivery ?? 0
+            });
+          }
+        });
+        loadedFlags.dadosManuais = true;
+        setSyncStatus("connected");
+        publishMergedFromCollections();
+      },
+      (error) => {
+        setSyncStatus("offline");
+        console.warn("Aviso de sincronização dados_manuais Firestore:", error);
       }
     );
 
     return () => {
       unsubStatus();
-      unsubLocalDB();
+      unsubConfig();
+      unsubLancamentos();
+      unsubVendas();
+      unsubFechamentos();
+      unsubDadosManuais();
     };
   }, []);
 
@@ -900,9 +1047,9 @@ export default function App() {
 
           const mergedSession = mergeCaixaSessions(latestLocal, remoteSession);
 
-          // Also cross-verify with localDB.lancamentos to recover any transactions matching this store, date, and shift
+          // Also cross-verify with localDBRef.current.lancamentos to recover any transactions matching this store, date, and shift
           const delLancIds = getDeletedLancamentoIds();
-          const localDBMatchingLancamentos = (localDB.lancamentos || []).filter(
+          const localDBMatchingLancamentos = (localDBRef.current.lancamentos || []).filter(
             (l) => l.loja === loja && l.data === data && l.turno === turno && !delLancIds.has(String(l.id))
           );
           if (localDBMatchingLancamentos.length > 0) {
@@ -915,16 +1062,7 @@ export default function App() {
           }
 
           setCaixaTurno(mergedSession);
-          localStorage.setItem(sessionKey, JSON.stringify(mergedSession));
-
-          // If local has more entries than remote, sync back to Firestore
-          const localItemsCount = (mergedSession.lancamentos?.length || 0) + (mergedSession.vendas?.length || 0);
-          const remoteItemsCount = (remoteSession.lancamentos?.length || 0) + (remoteSession.vendas?.length || 0);
-          if (localItemsCount > remoteItemsCount) {
-            setDoc(doc(db, "caixa_session", docId), JSON.parse(JSON.stringify(mergedSession))).catch((err) => {
-              console.warn(`Aviso ao atualizar sessão ${docId} no Firestore:`, err);
-            });
-          }
+          safeLocalStorageSet(sessionKey, JSON.stringify(mergedSession));
         } else {
           // If no remote session, verify if local storage has session data
           const savedSession = localStorage.getItem(sessionKey);
@@ -932,18 +1070,15 @@ export default function App() {
             try {
               const parsed = JSON.parse(savedSession) as CaixaTurno;
               setCaixaTurno(parsed);
-              setDoc(doc(db, "caixa_session", docId), JSON.parse(JSON.stringify(parsed))).catch((error) => {
-                console.warn(`Aviso ao inicializar sessão remota ${docId}:`, error);
-              });
             } catch (err) {
               console.error("Erro ao carregar sessão caixa", err);
             }
           } else {
             // Check if localDB has any entries for this store, date, and shift
-            const localDBMatchingLancamentos = (localDB.lancamentos || []).filter(
+            const localDBMatchingLancamentos = (localDBRef.current.lancamentos || []).filter(
               (l) => l.loja === loja && l.data === data && l.turno === turno
             );
-            const localDBMatchingVendas = (localDB.vendas || []).filter(
+            const localDBMatchingVendas = (localDBRef.current.vendas || []).filter(
               (v) => v.loja === loja && v.data === data && v.turno === turno
             );
 
@@ -955,14 +1090,7 @@ export default function App() {
             };
             setCaixaTurno(initialSession);
             setSaldoFinalInput("");
-            localStorage.setItem(sessionKey, JSON.stringify(initialSession));
-            
-            // Only create document in Firestore if there are actual entries
-            if (initialSession.lancamentos.length > 0 || initialSession.vendas.length > 0) {
-              setDoc(doc(db, "caixa_session", docId), JSON.parse(JSON.stringify(initialSession))).catch((error) => {
-                console.warn(`Aviso ao criar nova sessão ${docId}:`, error);
-              });
-            }
+            safeLocalStorageSet(sessionKey, JSON.stringify(initialSession));
           }
         }
       },
@@ -977,15 +1105,18 @@ export default function App() {
     };
   }, [loja, data, turno]);
 
-  // Persist LocalDB changes to LocalStorage and Firestore
+  // Persist LocalDB changes to LocalStorage and individual Firestore collections (diff-only writes)
   const saveLocalDBToStorage = async (newDB: LocalDB) => {
+    const prevDB = localDBRef.current;
+    localDBRef.current = newDB;
     setLocalDB(newDB);
-    localStorage.setItem("caixa_local_db", JSON.stringify(newDB));
+    safeLocalStorageSet("caixa_local_db", JSON.stringify(newDB));
     try {
-      await setDoc(doc(db, "db_global", "local_db"), JSON.parse(JSON.stringify(newDB)));
+      await diffAndSyncLocalDB(prevDB, newDB);
       setSyncStatus("connected");
     } catch (error) {
-      console.warn("Aviso ao salvar db_global no Firestore (dados salvos localmente):", error);
+      setSyncStatus("offline");
+      console.warn("Aviso ao sincronizar alterações no Firestore (dados salvos localmente):", error);
     }
   };
 

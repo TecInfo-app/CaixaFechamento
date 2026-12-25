@@ -53,6 +53,7 @@
       "description": "Manual operational metrics for a given date.",
       "type": "object",
       "properties": {
+        "key": { "type": "string", "description": "Original loja_data key" },
         "delivery": { "type": "number" },
         "taxaEntrega": { "type": "number" },
         "couvert": { "type": "number" },
@@ -80,12 +81,13 @@
     },
     "LojasConfig": {
       "title": "LojasConfig",
-      "description": "Custom configuration holding lists of stores, operators, and presets.",
+      "description": "Custom configuration holding lists of stores, operators, presets, and last manual alert.",
       "type": "object",
       "properties": {
         "lojas": { "type": "array" },
         "operadores": { "type": "array" },
-        "presetsLancamentos": { "type": "array" }
+        "presetsLancamentos": { "type": "array" },
+        "ultimaNotificacaoManual": { "type": "object" }
       },
       "required": ["lojas", "operadores"]
     },
